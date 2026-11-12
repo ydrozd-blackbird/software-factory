@@ -21,6 +21,10 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 
 **Every lane prompt starts with:** "`cd <lane>` and run `git rev-parse --show-toplevel`. If it doesn't print `<lane>`, stop and report it." Agents start in the user's checkout, so this keeps them out of it. **Every agent prompt ends with:** "Before each step, read `<repo>/.factory/STEER.md`. Its entries override the spec. Keep each shell command to one simple line. Put anything longer, or anything with nested quotes, `$(...)`, or JSON, in a script under `<repo>/.factory/tmp/` and run it with `bash <path>`. Send JSON request bodies from files with `curl -d @<file>`." Claude Code asks before running a command it can't parse, even in permissive modes, and that prompt stalls the agent until the user answers.
 
+## Platform
+
+This skill runs on Claude Code and on Codex. You're on Codex if you have a `spawn_agent` tool, or `CODEX_THREAD_ID` is set in your shell, or you have neither an `Agent` nor a `Workflow` tool. On Codex, read `references/codex.md` in this skill's directory before you dispatch anything, and follow its substitutions. It maps the model names, agent tools, `Workflow` build loop, `Monitor`, and permission steps in this file to Codex, and runs section 5 with `scripts/codex_build.py`. Everything else here applies as written. On Claude Code, skip that file.
+
 ## Keep the user in the loop
 
 **TL;DR:** at most six lines: the size and why; what's being built, on which branch; packages, waves, and lanes; what's running now and when it should finish; decisions waiting, each with its default; and "Reply with a change at any time." Post it in your first reply, after the spec, whenever a workflow returns, and whenever the user asks for status.
@@ -33,7 +37,7 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 
 1. If this isn't a git repo, run `git init` and make an empty first commit.
 2. Add `.factory/` to `.git/info/exclude`.
-3. If `.factory/run.json` exists and its `phase` isn't `complete`, this is a resume: go to section 10. Otherwise write `run.json` with `started` (from `date -u +%Y-%m-%dT%H:%M:%SZ`), `feature`, `base`, `workers` (`haiku` unless the user asked for Sonnet), `sessions: ["${CLAUDE_SESSION_ID}"]`, and `phase: "start"`. The ledger uses `sessions` to find every agent in the run.
+3. If `.factory/run.json` exists and its `phase` isn't `complete`, this is a resume: go to section 10. Otherwise write `run.json` with `started` (from `date -u +%Y-%m-%dT%H:%M:%SZ`), `feature`, `base`, `workers` (`haiku` unless the user asked for Sonnet), `platform: "claude"`, `sessions: ["${CLAUDE_SESSION_ID}"]`, and `phase: "start"`. On Codex, `platform` is `"codex"` and the session id is `$CODEX_THREAD_ID` (see `references/codex.md`). The ledger uses `sessions` to find every agent in the run.
 
 **Pre-flight:** agents work in `<repo>-lanes/`, outside the folder the session opened in, so their edits there can prompt too. Check `.claude/settings.local.json` and `~/.claude/settings.json`. If the lanes folder isn't an allowed directory, ask the user once in your first reply to add this to `.claude/settings.local.json`, with real absolute paths and the repo's package manager. Never edit permission settings yourself. Start research while you wait, since it only reads the repo and writes to `.factory/`.
 
@@ -304,7 +308,7 @@ If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and
 
 Resume on `/blackbird:software-factory resume`, when the user says resume or continue, or whenever the skill starts and `run.json` shows a `phase` other than `complete`. The plugin's start-up hook tells you when a session opens in a repo with an unfinished run. Post a TL;DR of where the run stopped, then:
 
-1. Read `run.json`, `results.jsonl`, and `STEER.md`, and add `${CLAUDE_SESSION_ID}` to `sessions` if it's missing. Run `git for-each-ref refs/heads/factory/` and `git log $BASE..$FEATURE` to see which packages are committed and merged.
+1. Read `run.json`, `results.jsonl`, and `STEER.md`, and add `${CLAUDE_SESSION_ID}` (on Codex, `$CODEX_THREAD_ID`) to `sessions` if it's missing. Run `git for-each-ref refs/heads/factory/` and `git log $BASE..$FEATURE` to see which packages are committed and merged.
 2. Run `git worktree prune`, then recreate the lanes in `manifest` with `lane.sh`, taking `DB_URL` from `.secrets.env`. Work that wasn't committed in a lost lane is gone.
 3. In the same session, relaunch the last workflow with `resumeFromRunId`. In a new session, start the build workflow with only the waves and packages that aren't `clean`, plus `workers`, as its `args`, leaving `packages.json` as it is. A package that already has a branch continues on it, because the package-start commands switch to the existing branch.
 4. Update `run.json` before dispatching anything.

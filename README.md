@@ -1,6 +1,6 @@
 # Blackbird Software Factory
 
-A Claude Code skill that turns one task into a tested feature branch and a pull request, using teams of agents sized to the work. It spends tokens to save calendar time: good research up front lets cheap agents build reliably.
+A Claude Code and Codex skill that turns one task into a tested feature branch and a pull request, using teams of agents sized to the work. It spends tokens to save calendar time: good research up front lets cheap agents build reliably.
 
 Built at [Blackbird](https://blackbird-lab.com) and shared for anyone who wants to use it.
 
@@ -33,6 +33,35 @@ To update later, run these in your terminal and restart Claude Code:
 claude plugin marketplace update blackbird-lab
 claude plugin update blackbird@blackbird-lab
 ```
+
+## Install on Codex
+
+The same repo is a Codex plugin. Codex needs to be on your `PATH` (the ChatGPT app ships it at `/Applications/ChatGPT.app/Contents/Resources/codex`). In your terminal:
+
+```bash
+codex plugin marketplace add ydrozd-blackbird/software-factory
+codex plugin add blackbird@blackbird-lab
+codex login
+```
+
+Then start Codex in your repo, open `/hooks`, and trust the plugin's start-up hook; Codex skips plugin hooks until you do, and asks again whenever the hook changes. Invoke the factory with `$software-factory` followed by your brief, or pick it from `/skills`.
+
+To update later, run `codex plugin marketplace upgrade blackbird-lab`, then `codex plugin add blackbird@blackbird-lab` again.
+
+### Claude Code and Codex
+
+The factory works the same way on both: the same sizes, spec, lanes, Git Flow, pull request, and ledger. What differs:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Models | Haiku, Sonnet, Opus, Fable | `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, overridable per run |
+| Build loop | a `Workflow` script | `scripts/codex_build.py`, which runs `codex exec` workers |
+| Waiting on agents | `Monitor` wake-ups | the lead polls the driver's status file |
+| Permissions | `.claude/settings.local.json` | the sandbox's writable roots, plus a `git` rule in `~/.codex/rules/default.rules` (or builders without a sandbox, if you choose) |
+| Ledger | a private Claude artifact and `.factory/LEDGER.html` | `.factory/LEDGER.html`, priced at OpenAI API list prices |
+| Resume | `claude --continue`, or say "resume" | `codex resume --last`, or say "resume" |
+
+Codex's sandbox keeps `.git` read-only, so builders can't commit inside it. At the start, the factory asks you to choose between two options. You can allow `git` with a rule, so git runs outside the sandbox and everything else stays sandboxed. Or you can run builders and the merger with no sandbox at all, which is simpler but lets a confused builder write outside its lane. The factory never edits your Codex config itself.
 
 ## Use
 
@@ -100,7 +129,7 @@ Each test is named after the rule it protects, with at most one short comment li
 - **Status:** the lead posts a short TL;DR of the plan when it starts, after the spec, and whenever a stage finishes. Ask "where are we?" at any time to get a new one.
 - **Corrections:** reply with a change at any time. Packages that haven't started pick it up right away, and the lead restarts any package the change affects.
 - **Decisions:** if an agent needs a call only you can make, the lead asks with a safe default and keeps the other work going. If you don't answer within 30 minutes, it uses the default, which never waives a safety rule. Only a question about a critical or high bug pauses that package; smaller questions are asked while the package finishes on the default.
-- **Interruptions:** if the network drops or the session ends, open Claude Code in the repo again. A start-up hook spots the unfinished run and Claude offers to continue it, so just say "resume". `claude --continue` reopens the original session, which is fastest because finished agents come back from cache. The run's status is kept in `.factory/run.json`, and finished packages aren't redone.
+- **Interruptions:** if the network drops or the session ends, open Claude Code (or Codex) in the repo again. A start-up hook spots the unfinished run and Claude offers to continue it, so just say "resume". `claude --continue` reopens the original session, which is fastest because finished agents come back from cache. On Codex, `codex resume --last` reopens it, and the build driver skips packages that are already clean. The run's status is kept in `.factory/run.json`, and finished packages aren't redone.
 
 ## What you get
 
@@ -130,9 +159,11 @@ Each test is named after the rule it protects, with at most one short comment li
 
 ```text
 skills/software-factory/SKILL.md   The skill
-skills/software-factory/scripts/   Agent ledger generator
+skills/software-factory/references/codex.md   How the skill runs on Codex
+skills/software-factory/scripts/   Agent ledger generator and the Codex build driver
 hooks/                             Start-up hook that reports unfinished runs
-.claude-plugin/                    Claude Code plugin files
+.claude-plugin/                    Claude Code plugin files (Codex reads them too)
+.codex-plugin/                     Codex plugin listing details
 software-factory-map.html          Full visual walkthrough
 docs/factory-line.png              Diagram used in this README
 ```
