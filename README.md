@@ -82,7 +82,7 @@ The stages of a full run:
 | Research | Sonnet + Opus, then Fable | Sonnet covers code, web, and machine capacity; Opus covers spec, security, and architecture. A Fable architect and critics turn the findings into `SPEC.md` (Opus on medium runs). |
 | Build and test | Haiku or Sonnet + Sonnet | Pairs work in separate git worktrees, usually each with its own port and database. The builder fixes critical and high bugs until none remain or the cycle limit is reached, moving up from Haiku to Sonnet, and then to higher effort, if a package keeps failing. Medium and low bugs are logged. |
 | Merge and accept | Opus + Sonnet | A merger integrates each wave. Opus then tests against the spec and Sonnet fixes what it finds. |
-| Ship | Lead session | The work goes up as `feature/`, `bugfix/`, or `hotfix/` with a pull request, following Git Flow. The factory then removes its worktrees and publishes an agent ledger. |
+| Ship | Lead session | The work goes up as `feature/`, `bugfix/`, or `hotfix/` with a pull request, following Git Flow. The factory then removes its worktrees, switches your checkout to the feature branch, starts the app, and publishes an agent ledger. |
 
 Every agent runs with an explicit model and effort level, so nothing silently inherits your session's model. Builders start on Haiku by default. To build on Sonnet from the first cycle, say "use sonnet workers" in your request; it costs more per package but fails less often. On Bedrock, Google Cloud, Microsoft Foundry, or Claude Platform on AWS, `haiku` still means Haiku 4.5, so Sonnet workers are the better choice there.
 
@@ -98,6 +98,7 @@ The session you talk to is the lead. It dispatches agents, passes context betwee
 ## What you get
 
 - **A pull request** whose description stands alone: what changed, how it was tested, and any open bugs. It's a draft if anything couldn't be verified.
+- **The app running on the feature branch.** Your checkout is switched to the feature branch and the app is started with the repo's own dev command, on its usual port, so you can try the change right away. The factory never picks the port or edits your env files. It skips this, and tells you why, if your checkout has uncommitted changes, the database isn't local and needs a migration, or the port is already taken. The report gives the URL, the log file, and how to stop it.
 - **A tidy `.factory/` folder**, kept out of git, with the brief, spec, results, and status. The factory deletes its worktrees, scratch files, and secrets file when it finishes.
 - **An agent ledger**, published as a private Claude artifact where that's available and saved to `.factory/LEDGER.html` either way. It opens with a TL;DR you can share: a plain-language summary of the work, its size against the S/M/L scale, the files, lines, and commits it changed, the areas of the code touched, and the PR link. Below that it shows every agent's model, timing, tokens, tool calls, and estimated cost at API list prices from Claude Code's own records, along with the size, the minutes to first commit, cost by phase, and each package's outcome and cost. It never includes prompts or agent output.
 

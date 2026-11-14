@@ -48,7 +48,7 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 }
 ```
 
-Update `run.json` at every phase change (`start`, `research`, `build`, `accept`, `pr`, `cleanup`, `complete`) and whenever a workflow starts or returns: set `phase` and `updated`, and keep a `workflows` list of `{runId, scriptPath, state}`, plus `pr`, `pending` decisions, the lane count, and `services`: the `base` database and any containers the factory started.
+Update `run.json` at every phase change (`start`, `research`, `build`, `accept`, `pr`, `cleanup`, `handover`, `complete`) and whenever a workflow starts or returns: set `phase` and `updated`, and keep a `workflows` list of `{runId, scriptPath, state}`, plus `pr`, `pending` decisions, the lane count, and `services`: the `base` database and any containers the factory started.
 
 **`.factory/` layout:** the lead writes `run.json`, `SIZE.md`, `BRIEF.md`, `STEER.md`, `BUGS.md`, `results.jsonl`, `SUMMARY.md`, and the ledger. The architect writes `SPEC.md` and `packages.json`, and researchers write `research/`. `lane.sh` writes `manifest`, and agents put scratch output and evidence in `tmp/`. Cleanup deletes `manifest` and `tmp/` and keeps the rest. Secrets never go in `.factory/` (section 3).
 
@@ -253,6 +253,17 @@ Run cleanup once the PR is open, or when the run stops for good, but not while i
 4. Remove lane 0 the same way, last, keeping the `$FEATURE` branch.
 5. Delete `<repo>-lanes/.secrets.env` and `<repo>-lanes/data/`, remove the `<repo>-lanes/` folder if it's empty, then delete `.factory/tmp/` and `.factory/manifest`.
 
+**Hand over a running app.** The user should come back to their own checkout on `$FEATURE` with the app already running, so they can try it before reading the PR. Lane 0 is gone now, so the branch is free to check out. Set `phase` to `handover`, then:
+
+1. In the user's checkout, run `git status --porcelain`. If it lists changes, don't switch, stash, or commit them: skip the rest and give the user the commands in the report. Otherwise run `git switch $FEATURE` and leave it checked out.
+2. If the lockfile differs from the branch the user was on, install dependencies with the repo's package manager.
+3. If `$FEATURE` adds migrations, run the repo's migrate command only when the user's env points the database at `localhost`, and say so in the report. Otherwise don't start the app, and name the command to run. Never reset or seed the user's database.
+4. Start the app the way the repo documents it: the dev command from the README, `package.json` scripts, `Makefile`, `Procfile`, or `docker compose`. Don't pass a port or edit env files, so it runs on its own default or whatever the user's `.env` sets. Write the command to `.factory/dev.sh` as `nohup <command> > <repo>/.factory/dev.log 2>&1 &` and run `bash .factory/dev.sh` from the repo root.
+5. Find the URL in `dev.log`, or the port with `lsof -nP -iTCP -sTCP:LISTEN`, and check that it answers with `curl -sI <url>`, waiting up to 2 minutes. If the port is taken by something else, don't stop that process: report what holds it, and accept another port only if the app picks one on its own. If the app won't start, report the end of `dev.log`.
+6. Record `handover` in `run.json`: `{branch, command, url, log}`, or `{branch, skipped: <reason>}`. Cleanup never stops this server, because it now belongs to the user. Tell them how to stop it.
+
+If the repo has nothing to run, such as a library or CLI, switch the branch and skip the start. Give the test command instead.
+
 ## 9. Ledger and report
 
 Generate the agent ledger, even after a failed run. The ledger is meant to be shared, so it opens with a TL;DR. First write `.factory/SUMMARY.md` for a reader outside the team: 2-4 plain sentences on what was built or fixed, for whom, and why it matters, then up to 5 `- ` bullets of the main changes in product terms, not file names. Say plainly if the run ended blocked or as a draft. Include nothing you wouldn't put in the PR description: no secrets, credentials, customer data, internal hostnames, or quotes from `BRIEF.md`. Keep each `SIZE.md` reason shareable too, since the TL;DR shows it. The script adds the size and its definition, the commits, files, and lines changed against `$BASE`, the areas of the code touched, the package outcomes, the PR link from `run.json`, the time, and the cost. The script is in this skill's base directory:
@@ -267,7 +278,7 @@ The ledger shows the size, the minutes from invocation to first product commit, 
 
 If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and share the link. It's private until the user shares it. Otherwise, give the file's path.
 
-**Report:** the PR link, the ledger link, what was built, verification evidence, open medium and low bugs, anything `blocked`, `unverified`, or `needs-decision`, and secrets still needed. Then set `phase` to `complete` in `run.json`. A run is complete when the PR is open, or the branch is kept with a stated reason, and cleanup and the ledger are done.
+**Report:** the PR link, the ledger link, the running app's URL and the branch the checkout is on (or why the handover was skipped), what was built, verification evidence, open medium and low bugs, anything `blocked`, `unverified`, or `needs-decision`, and secrets still needed. Then set `phase` to `complete` in `run.json`. A run is complete when the PR is open, or the branch is kept with a stated reason, and cleanup, the handover, and the ledger are done.
 
 ## 10. Resume
 
@@ -277,3 +288,5 @@ Resume on `/blackbird:software-factory resume`, when the user says resume or con
 2. Run `git worktree prune`, then recreate the lanes in `manifest` with `lane.sh`, taking `DB_URL` from `.secrets.env`. Work that wasn't committed in a lost lane is gone.
 3. In the same session, relaunch the last workflow with `resumeFromRunId`. In a new session, start the build workflow with only the waves and packages that aren't `clean`, plus `workers`, as its `args`, leaving `packages.json` as it is. A package that already has a branch continues on it, because the package-start commands switch to the existing branch.
 4. Update `run.json` before dispatching anything.
+
+If the run stopped in `handover`, check whether `handover.url` still answers before starting the app again, and finish the remaining handover steps.
