@@ -4,13 +4,13 @@
     "name": "Blackbird"
   },
   "metadata": {
-    "description": "Claude Code plugins from Blackbird"
+    "description": "Claude Code and Codex plugins from Blackbird"
   },
   "plugins": [
     {
       "name": "blackbird",
       "source": "./",
-      "description": "Software factory: turns one task into a tested feature branch and pull request, using teams of Opus, Haiku, and Sonnet agents."
+      "description": "Software factory: turns one task into a tested feature branch and pull request, using teams of agents on cheap, mid, and strong models matched to each job."
     }
   ]
 }

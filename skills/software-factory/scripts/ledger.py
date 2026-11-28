@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Build an agent ledger for a software factory run from Claude Code's own transcripts.
+"""Build an agent ledger for a software factory run from Claude Code's or Codex's own transcripts.
 
 Reads only labels, models, timings, token counts, and tool-call counts. It never
 copies prompts, agent output, or tool arguments into the ledger.
 
     python3 ledger.py --factory .factory --title "Agent Ledger"
+
+The platform comes from run.json "platform" ("claude" or "codex"), else from where the
+run's session ids resolve, and --platform overrides both. Codex rollouts are read from
+$CODEX_HOME (default ~/.codex), live and archived.
 """
 import argparse, datetime as dt, glob, html, json, os, re, subprocess, sys
 
@@ -21,6 +25,42 @@ PRICES = {
 LONG_PROMPT = 100_000
 IDLE_MINUTES = 10
 FIRST_COMMIT_TARGETS = {"S": 15, "M": 30}
+
+# OpenAI API Standard-tier list prices in USD per million tokens: input, cached input,
+# output; the second row applies to prompts over 272K input tokens. Reasoning tokens are
+# inside output. No cache-write surcharge. From developers.openai.com/api/docs/pricing,
+# 2026-11-12. Edit these if prices change. Models not listed show n/a.
+CODEX_PRICES = {
+    "gpt-6-astra": ((10.00, 1.00, 50.00), (20.00, 2.00, 75.00)),
+    "gpt-6.1-sol": ((2.00, 0.10, 10.00), (4.00, 0.20, 15.00)),
+    "gpt-6.1-terra": ((1.00, 0.05, 5.00), (2.00, 0.10, 7.50)),
+    "gpt-6-sol": ((2.00, 0.20, 10.00), (4.00, 0.40, 15.00)),
+    "gpt-6-luna": ((0.10, 0.01, 0.50), (0.20, 0.02, 0.75)),
+    "gpt-5.6-sol": ((4.00, 0.40, 20.00), (8.00, 0.80, 30.00)),
+    "gpt-5.6-terra": ((2.00, 0.20, 12.00), (4.00, 0.40, 18.00)),
+    "gpt-5.6-luna": ((0.20, 0.02, 1.20), (0.40, 0.04, 1.80)),
+    "gpt-5.5": ((5.00, 0.50, 30.00), (10.00, 1.00, 45.00)),
+    "gpt-5.4": ((2.50, 0.25, 15.00), (5.00, 0.50, 22.50)),
+    "gpt-5.4-mini": ((0.75, 0.075, 4.50),),
+    "gpt-5.3-codex": ((1.75, 0.175, 14.00),),
+}
+CODEX_LONG_PROMPT = 272_000
+# The Fast (priority) tier is 2x Standard. Rollouts don't record the tier, so it's a run-level flag.
+FAST_MULTIPLIER = 2.0
+# Codex model tiers drawn in the four Claude colour slots.
+CODEX_SLOTS = (("astra", "fable"), ("sol", "opus"), ("terra", "sonnet"), ("luna", "haiku"), ("mini", "haiku"))
+CODEX_TOOL_ITEMS = {"function_call", "custom_tool_call", "web_search_call", "tool_search_call", "local_shell_call"}
+# Phase from a Codex agent's label, first match wins. Claude agents get theirs from the workflow journal.
+PHASE_BY_LABEL = (
+    (r"^research\b", "Research"),
+    (r"\b(architect|spec)\b", "Spec"),
+    (r"^solo critic\b", "Test"),
+    (r"\bcritic\b", "Spec"),
+    (r"\b(build|fix)\b", "Build"),
+    (r"\b(test|tester|verify)\b", "Test"),
+    (r"\bmerge\b", "Merge"),
+    (r"\baccept(ance)?\b", "Accept"),
+)
 
 
 def parse_time(value):
@@ -157,6 +197,320 @@ def collect(sessions, since):
     return sorted(rows, key=lambda r: r["start"])
 
 
+def codex_home():
+    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+
+def codex_index(home=None):
+    """{thread id: (path, session_meta payload)} for every rollout, live and archived.
+
+    Reads only the first line of each file."""
+    home = home or codex_home()
+    paths = glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl"))
+    paths += glob.glob(os.path.join(home, "archived_sessions", "rollout-*.jsonl"))
+    index = {}
+    for path in sorted(paths):
+        try:
+            with open(path, errors="ignore") as handle:
+                row = json.loads(handle.readline())
+        except (OSError, ValueError):
+            continue
+        meta = row.get("payload") if isinstance(row, dict) else None
+        if row.get("type") == "session_meta" and isinstance(meta, dict) and meta.get("id"):
+            index.setdefault(meta["id"], (path, meta))
+    return index
+
+
+def spawn_parent(meta):
+    """The thread that spawned this one with spawn_agent, if any."""
+    source = meta.get("source")
+    if isinstance(source, dict):
+        return ((source.get("subagent") or {}).get("thread_spawn") or {}).get("parent_thread_id")
+    return None
+
+
+def codex_turn_ids(path):
+    ids = set()
+    with open(path, errors="ignore") as handle:
+        for line in handle:
+            if '"turn_id"' not in line:
+                continue
+            try:
+                payload = json.loads(line).get("payload") or {}
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(payload, dict) and payload.get("turn_id"):
+                ids.add(payload["turn_id"])
+    return ids
+
+
+def codex_cost(model, requests, fast=False):
+    """Estimated USD for [(input incl. cached, cached, output)] per model request, or None if unpriced."""
+    lowered = (model or "").lower()
+    key = next((k for k in sorted(CODEX_PRICES, key=len, reverse=True) if lowered == k or lowered.startswith(k + "-")), None)
+    if not key:
+        return None
+    tiers = CODEX_PRICES[key]
+    total = 0.0
+    for prompt, cached, out in requests:
+        rate_in, rate_cached, rate_out = tiers[1 if len(tiers) > 1 and prompt > CODEX_LONG_PROMPT else 0]
+        total += ((prompt - cached) * rate_in + cached * rate_cached + out * rate_out) / 1e6
+    return round(total * (FAST_MULTIPLIER if fast else 1), 4)
+
+
+def replay_end(rows, meta, index):
+    """Index of the first row this agent produced itself.
+
+    A forked subagent's rollout opens with a replay of its parent's history, including the
+    parent's cumulative token totals, all stamped at spawn time. Newer Codex marks where the
+    replay ends with subagent_history_start_ordinal. Otherwise the replay ends at the first
+    turn id the parent never used, or, without the parent's file, after the spawn second."""
+    ordinal = meta.get("subagent_history_start_ordinal")
+    if isinstance(ordinal, int):
+        return next((i for i, r in enumerate(rows) if isinstance(r.get("ordinal"), int) and r["ordinal"] >= ordinal), len(rows))
+    replayed = [
+        (r.get("payload") or {}).get("id")
+        for r in rows[1:]
+        if r.get("type") == "session_meta" and isinstance(r.get("payload"), dict)
+    ]
+    parent_id = meta.get("forked_from_id") or next((i for i in replayed if i and i != meta.get("id")), None)
+    if not parent_id:
+        return 0
+    parent = index.get(parent_id)
+    if parent:
+        seen = codex_turn_ids(parent[0])
+        return next(
+            (i for i, r in enumerate(rows)
+             if isinstance(r.get("payload"), dict) and r["payload"].get("turn_id") and r["payload"]["turn_id"] not in seen),
+            len(rows),
+        )
+    try:
+        spawned = parse_time(meta.get("timestamp") or rows[0].get("timestamp")).replace(microsecond=0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
+    for i, r in enumerate(rows):
+        try:
+            if r.get("timestamp") and parse_time(r["timestamp"]).replace(microsecond=0) > spawned:
+                return i
+        except ValueError:
+            continue
+    return len(rows)
+
+
+def read_codex_agent(path, meta, index, fast=False):
+    """Summarize one Codex rollout like read_agent(). Tokens count only when the cumulative total grows."""
+    rows = []
+    with open(path, errors="ignore") as handle:
+        for line in handle:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    start_at = replay_end(rows, meta, index)
+    # Totals carried in by the replay are the baseline, not this agent's spend.
+    previous = 0
+    for row in rows[:start_at]:
+        payload = row.get("payload") or {}
+        if isinstance(payload, dict) and payload.get("type") == "token_count" and isinstance(payload.get("info"), dict):
+            previous = (payload["info"].get("total_token_usage") or {}).get("total_tokens", 0) or previous
+    start = end = None
+    model = meta.get("model")
+    effort = None
+    tools = 0
+    by_model = {}
+    tokens = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
+    for row in rows[start_at:]:
+        kind = row.get("type")
+        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+        if kind == "session_meta":
+            continue
+        stamp = row.get("timestamp")
+        if stamp:
+            start = start or stamp
+            end = stamp
+        if kind == "turn_context":
+            model = payload.get("model") or model
+            effort = payload.get("effort") or effort
+        elif kind == "response_item" and payload.get("type") in CODEX_TOOL_ITEMS:
+            tools += 1
+        elif kind == "event_msg" and payload.get("type") == "token_count" and isinstance(payload.get("info"), dict):
+            total = (payload["info"].get("total_token_usage") or {}).get("total_tokens", 0) or 0
+            if total <= previous:  # a repeated event, or the replayed baseline
+                continue
+            previous = total
+            last = payload["info"].get("last_token_usage") or {}
+            for key in tokens:
+                tokens[key] += last.get(key, 0) or 0
+            by_model.setdefault(model or "unknown", []).append(
+                (last.get("input_tokens", 0) or 0, last.get("cached_input_tokens", 0) or 0, last.get("output_tokens", 0) or 0)
+            )
+    costs = [codex_cost(m, requests, fast) for m, requests in by_model.items()]
+    return {
+        "start": start,
+        "end": end,
+        "model": model or "unknown",
+        "effort": effort,
+        "tool_calls": tools,
+        "output_tokens": tokens["output_tokens"],
+        "tokens": tokens,
+        "cost": None if any(c is None for c in costs) else round(sum(costs), 4),
+    }
+
+
+def codex_tags(run):
+    """Thread-source prefixes that mark this run's `codex exec` workers, factory:<tag>[:<label>].
+
+    The tag is run.json run_tag, else `started` as written or with only its letters and digits kept."""
+    names = [run.get(key) for key in ("run_tag", "started", "run_id", "runId")]
+    if isinstance(run.get("started"), str):
+        names.append(re.sub(r"[^0-9A-Za-z]", "", run["started"]))
+    return list(dict.fromkeys(f"factory:{n}" for n in names if isinstance(n, str) and n))
+
+
+def codex_label(meta, tags=()):
+    """The spawn task_name (agent_path), else the exec tag's label, else the nickname, as words."""
+    path = meta.get("agent_path") or ""
+    source = meta.get("source")
+    if not path and isinstance(source, dict):
+        path = ((source.get("subagent") or {}).get("thread_spawn") or {}).get("agent_path") or ""
+    label = path.rstrip("/").rsplit("/", 1)[-1] if path.strip("/") else ""
+    tag = meta.get("thread_source") or ""
+    if not label and isinstance(tag, str):
+        label = next((tag[len(t) + 1:] for t in tags if tag.startswith(t + ":")), "")
+        if not label and tag.startswith("factory:"):
+            label = tag.rsplit(":", 1)[-1]
+    if not label:
+        thread_spawn = ((source.get("subagent") or {}).get("thread_spawn") or {}) if isinstance(source, dict) else {}
+        label = meta.get("agent_nickname") or thread_spawn.get("agent_nickname") or meta.get("agent_role") or str(meta.get("id", ""))[-8:]
+    # "p1_build_2" -> "p1 build 2", keeping underscores inside the package id so package costs match.
+    package = re.match(r"^(.+?)[_\s]+(build|test|fix)[_\s]+(\d+)$", label.strip())
+    if package:
+        return f"{package.group(1)} {package.group(2)} {package.group(3)}"
+    return re.sub(r"[_\s]+", " ", label).strip()
+
+
+def codex_phase(label, fallback):
+    for pattern, phase in PHASE_BY_LABEL:
+        if re.search(pattern, label, re.I):
+            return phase
+    return fallback
+
+
+def codex_lane_roots(run, factory):
+    """Folders the lanes run in: run.json's lane roots, else <repo>-lanes next to the repo."""
+    roots = []
+    for key in ("lane_roots", "lanes_root", "lane_root"):
+        value = run.get(key)
+        values = value if isinstance(value, list) else [value]
+        roots += [v for v in values if isinstance(v, str) and v]
+    repo = os.path.dirname(os.path.abspath(factory)) if factory else (git("rev-parse", "--show-toplevel") or "").strip()
+    if repo:
+        roots.append(repo.rstrip(os.sep) + "-lanes")
+    return [os.path.realpath(r) for r in roots]
+
+
+def codex_leads(args, run, index):
+    """Thread ids that led the run: --session-id, run.json sessions, or $CODEX_THREAD_ID."""
+    ids = list(args.session_id or [])
+    if not ids:
+        ids = [s for s in run.get("sessions") or [] if isinstance(s, str)]
+    if not ids:
+        ids = [os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID") or ""]
+    ids = [i for i in ids if i in index]
+    if ids:
+        return ids
+    # Last resort: the newest interactive rollout in this directory, which may be another session.
+    here = os.path.realpath(os.getcwd())
+    mine = [
+        (meta.get("timestamp") or "", tid)
+        for tid, (_, meta) in index.items()
+        if meta.get("source") != "exec" and not spawn_parent(meta) and os.path.realpath(meta.get("cwd") or "/") == here
+    ]
+    if not mine:
+        return []
+    print("Warning: no Codex session recorded for this run; using the newest one for this directory. "
+          "Pass --session-id if that's wrong.", file=sys.stderr)
+    return [max(mine)[1]]
+
+
+def collect_codex(args, run, since, fast=False):
+    """Every agent in a Codex run, as rows like collect() builds; the leads aren't counted.
+
+    Agents are spawn_agent descendants of a lead at any depth; `codex exec` workers tagged
+    --thread-source factory:<run started>:<label> or listed in run.json sessions_exec; untagged
+    exec runs in a lane folder that started after the run did; and their own descendants."""
+    index = codex_index()
+    leads = codex_leads(args, run, index)
+    tags = codex_tags(run)
+    roots = codex_lane_roots(run, args.factory)
+    cutoff = parse_time(since) if since else None
+
+    def started_after(meta):
+        try:
+            return cutoff is not None and parse_time(meta.get("timestamp") or "") >= cutoff
+        except ValueError:
+            return False
+
+    children = {}
+    for tid, (_, meta) in index.items():
+        parent = spawn_parent(meta)
+        if parent:
+            children.setdefault(parent, []).append(tid)
+    picked = {}
+    explicit = {s for s in run.get("sessions_exec") or [] if isinstance(s, str)}
+    for tid, (_, meta) in index.items():
+        tag = meta.get("thread_source") if isinstance(meta.get("thread_source"), str) else ""
+        cwd = os.path.realpath(meta.get("cwd") or "/")
+        if tid in explicit or any(tag == t or tag.startswith(t + ":") for t in tags):
+            picked[tid] = "Exec"
+        elif (meta.get("source") == "exec" and not tag.startswith("factory:") and started_after(meta)
+              and any(cwd.startswith(root + os.sep) for root in roots)):
+            picked[tid] = "Exec"
+    stack = list(leads) + list(picked)
+    while stack:
+        for child in children.get(stack.pop(), []):
+            if child not in picked:
+                picked[child] = "Subagents"
+                stack.append(child)
+    rows = []
+    for tid, fallback in picked.items():
+        if tid in leads:
+            continue
+        path, meta = index[tid]
+        row = read_codex_agent(path, meta, index, fast)
+        if not row["start"] or (cutoff and parse_time(row["start"]) < cutoff):
+            continue
+        label = codex_label(meta, tags)
+        row.update(label=label, phase=codex_phase(label, fallback))
+        row["minutes"] = round((parse_time(row["end"]) - parse_time(row["start"])).total_seconds() / 60, 1)
+        rows.append(row)
+    return sorted(rows, key=lambda r: parse_time(r["start"])), leads
+
+
+def detect_platform(args, run):
+    """--platform, else run.json platform, else where the run's session ids resolve."""
+    if args.platform:
+        return args.platform
+    if run.get("platform") in ("claude", "codex"):
+        return run["platform"]
+    if args.session_dir:
+        return "claude"
+    ids = list(args.session_id or []) or [s for s in run.get("sessions") or [] if isinstance(s, str)]
+    if not ids:
+        codex_env = os.environ.get("CODEX_THREAD_ID") and not os.environ.get("CLAUDE_CODE_SESSION_ID")
+        return "codex" if codex_env else "claude"
+    if not os.path.isdir(codex_home()):
+        return "claude"
+    index = codex_index()
+    if not all(i in index for i in ids):
+        return "claude"
+    config = os.environ.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.claude"))
+    in_claude = any(glob.glob(os.path.join(config, "projects", "*", glob.escape(i) + "*")) for i in ids)
+    return "claude" if in_claude else "codex"
+
+
 def read_sizes(path):
     """Sizes in the order they were declared, such as ["S", "M"] after a size-up."""
     return [size for size, _ in read_size_lines(path)]
@@ -249,8 +603,15 @@ def first_commit_minutes(base, feature, since):
     return round((min(stamps) - begin) / 60, 1) if stamps else None
 
 
+def is_codex_model(model):
+    return model.lower().startswith(("gpt-", "codex-"))
+
+
 def family(model):
+    """The colour slot: a Claude family, or the slot a Codex tier is drawn in."""
     lowered = model.lower()
+    if is_codex_model(lowered):
+        return next((slot for key, slot in CODEX_SLOTS if key in lowered), "other")
     for name in ROLE_COLORS:
         if name in lowered:
             return name
@@ -339,7 +700,7 @@ def summary_html(text):
     return "".join(out)
 
 
-def tldr(rows, results, size_lines, change, summary, pr, span):
+def tldr(rows, results, size_lines, change, summary, pr, span, platform="claude"):
     esc = html.escape
     facts = []
     if size_lines:
@@ -360,7 +721,7 @@ def tldr(rows, results, size_lines, change, summary, pr, span):
         clean = sum(1 for p in results if p.get("status") == "clean")
         facts.append(("Packages", f"{clean} of {len(results)} clean", "Built and tested in parallel lanes"))
     priced = total_cost(rows)
-    facts.append(("Effort", f"{len(rows)} agents", f"{duration(span)} of active time" + (f", about {money(priced)} at API list prices" if priced is not None else "")))
+    facts.append(("Effort", f"{len(rows)} agents", f"{duration(span)} of active time" + (f", about {money(priced)} at {'OpenAI ' if platform == 'codex' else ''}API list prices" if priced is not None else "")))
     cells = "".join(f"<div><span>{esc(k)}</span><b>{esc(v)}</b><small>{esc(d)}</small></div>" for k, v, d in facts)
     areas = ""
     if change and change["areas"]:
@@ -374,15 +735,31 @@ def tldr(rows, results, size_lines, change, summary, pr, span):
     return f'<section class="tldr"><h2>TL;DR</h2><div class="summary">{body}</div>{link}<div class="facts">{cells}</div>{areas}</section>'
 
 
-def render(rows, results, title, sizes=(), first_commit=None, top=""):
+SLOT_ORDER = ("fable", "opus", "sonnet", "haiku", "other")
+
+
+def codex_models(rows):
+    """Models seen, by colour slot then name, with how many agents ran on each."""
+    counts = {}
+    for row in rows:
+        counts[row["model"]] = counts.get(row["model"], 0) + 1
+    return sorted(counts.items(), key=lambda item: (SLOT_ORDER.index(family(item[0])), item[0]))
+
+
+def render(rows, results, title, sizes=(), first_commit=None, top="", platform="claude", fast=False):
     esc = html.escape
+    codex = platform == "codex"
     chart, span, skipped = timeline(rows)
     counts = {}
     for row in rows:
         counts[family(row["model"])] = counts.get(family(row["model"]), 0) + 1
+    if codex:
+        by_model = [(n, f"{m} agents") for m, n in codex_models(rows)]
+    else:
+        by_model = [(counts.get(n, 0), n.capitalize() + " agents") for n in ("fable", "opus", "sonnet", "haiku") if counts.get(n) or n != "fable"]
     stats = [
         (len(rows), "agents"),
-        (*[(counts.get(n, 0), n.capitalize() + " agents") for n in ("fable", "opus", "sonnet", "haiku") if counts.get(n) or n != "fable"],),
+        (*by_model,),
         (f"{span:.0f} min", "active time"),
         (f"{sum(r['tool_calls'] for r in rows):,}", "tool calls"),
         (f"{sum(r['output_tokens'] for r in rows):,}", "output tokens"),
@@ -402,8 +779,9 @@ def render(rows, results, title, sizes=(), first_commit=None, top=""):
         for r in rows
         if re.search(r"\b(build|fix) \d+$", r["label"], re.I) and family(r["model"]) in ("opus", "fable")
     ]
+    big, small = ("Astra or Sol", "Luna or Terra") if codex else ("Opus or Fable", "Haiku or Sonnet")
     warning = (
-        f'<p class="warn">{len(off_model)} build or fix agents ran on Opus or Fable instead of Haiku or Sonnet. Check that their model was set.</p>'
+        f'<p class="warn">{len(off_model)} build or fix agents ran on {big} instead of {small}. Check that their model was set.</p>'
         if off_model
         else ""
     )
@@ -420,8 +798,13 @@ def render(rows, results, title, sizes=(), first_commit=None, top=""):
         f'<td class="n">{money(total_cost(group))}</td></tr>'
         for name, group in by_phase.items()
     )
+    if codex:
+        tier = "Fast tier, 2x Standard" if fast else "Standard tier"
+        basis = f"Estimated at OpenAI API list prices ({tier}) from each agent's token counts. Models without a list price show n/a. ChatGPT plan billing may differ."
+    else:
+        basis = "Estimated at Claude API list prices from each agent's token counts. Plan pricing may differ."
     phases = (
-        '<section><h2>Cost by phase</h2><p>Estimated at Claude API list prices from each agent\'s token counts. Plan pricing may differ.</p>'
+        f'<section><h2>Cost by phase</h2><p>{basis}</p>'
         '<div class="scroll"><table><thead><tr><th>Phase</th><th class="n">Agents</th><th class="n">Output tokens</th><th class="n">Estimated cost</th></tr></thead>'
         f"<tbody>{phase_cells}</tbody></table></div></section>"
     )
@@ -450,6 +833,10 @@ def render(rows, results, title, sizes=(), first_commit=None, top=""):
         for r in rows
     )
     day = esc(rows[0]["start"][:10])
+    if codex:
+        key = "".join(f'<span><i style="background:var(--{family(m)})"></i>{esc(m)}</span>' for m, _ in codex_models(rows))
+    else:
+        key = '<span><i style="background:var(--fable)"></i>Fable</span><span><i style="background:var(--opus)"></i>Opus</span><span><i style="background:var(--haiku)"></i>Haiku</span><span><i style="background:var(--sonnet)"></i>Sonnet</span><span><i style="background:var(--other)"></i>Other</span>'
     gap_note = f" {skipped} idle gaps over {IDLE_MINUTES} minutes are cut from the axis." if skipped else ""
     return f"""<title>{esc(title)}</title>
 <meta charset="utf-8">
@@ -490,7 +877,7 @@ table{{border-collapse:collapse;width:100%;font-size:13px;min-width:700px}}th,td
 {warning}
 <section><h2>Timeline</h2><p>Each bar is one agent, grouped by phase. Hover a bar for details.{gap_note}</p>
 <div class="scroll">{chart}</div>
-<div class="key"><span><i style="background:var(--fable)"></i>Fable</span><span><i style="background:var(--opus)"></i>Opus</span><span><i style="background:var(--haiku)"></i>Haiku</span><span><i style="background:var(--sonnet)"></i>Sonnet</span><span><i style="background:var(--other)"></i>Other</span></div></section>
+<div class="key">{key}</div></section>
 {phases}
 {packages}
 <section><h2>Every agent</h2><div class="scroll"><table><thead><tr><th>Agent</th><th>Phase</th><th>Model</th><th>Start (UTC)</th><th class="n">Minutes</th><th class="n">Tool calls</th><th class="n">Output tokens</th><th class="n">Estimated cost</th></tr></thead><tbody>{roster}</tbody></table></div></section>
@@ -513,6 +900,8 @@ def main():
     parser.add_argument("--feature", help="Feature branch")
     parser.add_argument("--summary", help="SUMMARY.md: the lead's plain-language account of the work, shown in the TL;DR")
     parser.add_argument("--pr", help="Pull request URL for the TL;DR")
+    parser.add_argument("--platform", choices=("claude", "codex"), help="Whose transcripts to read. Defaults to run.json platform, else where the session ids resolve")
+    parser.add_argument("--fast", action="store_true", help="Codex: price at the Fast (priority) tier, 2x Standard. Also set by run.json service_tier \"fast\"")
     args = parser.parse_args()
     run = {}
     if args.factory:
@@ -531,10 +920,19 @@ def main():
         args.pr = args.pr or (run.get("pr") if isinstance(run.get("pr"), str) else None)
     args.out = args.out or ".factory/LEDGER.html"
 
-    sessions = find_sessions(args, run)
-    rows = collect(sessions, args.since)
+    platform = detect_platform(args, run)
+    fast = args.fast or run.get("service_tier") in ("fast", "priority")
+    if platform == "codex":
+        rows, sessions = collect_codex(args, run, args.since, fast)
+        if not sessions and not rows:
+            sys.exit(f"No Codex session found for this run in {codex_home()}. Pass --session-id.")
+        where = f"Codex threads {', '.join(sessions)}" if sessions else codex_home()
+    else:
+        sessions = find_sessions(args, run)
+        rows = collect(sessions, args.since)
+        where = ", ".join(sessions)
     if not rows:
-        sys.exit(f"No agents found in {', '.join(sessions)}" + (f" since {args.since}" if args.since else ""))
+        sys.exit(f"No agents found in {where}" + (f" since {args.since}" if args.since else ""))
     results = read_results(args.results)
     sizes = read_sizes(args.size_file)
     first_commit = first_commit_minutes(args.base, args.feature, args.since)
@@ -544,11 +942,11 @@ def main():
         change = changes(args.base, args.feature)
         summary = read_summary(args.summary)
         span = timeline(rows)[1]
-        top = tldr(rows, results, size_lines, change, summary, args.pr, span)
-        handle.write(render(rows, results, args.title, sizes, first_commit, top))
+        top = tldr(rows, results, size_lines, change, summary, args.pr, span, platform)
+        handle.write(render(rows, results, args.title, sizes, first_commit, top, platform, fast))
     if args.json:
         with open(args.json, "w") as handle:
-            json.dump({"summary": summary, "changes": change, "pr": args.pr, "size": sizes, "first_commit_minutes": first_commit, "estimated_cost_usd": total_cost(rows), "agents": rows, "packages": results}, handle, indent=1)
+            json.dump({**({"platform": platform, "service_tier": "fast" if fast else "standard"} if platform == "codex" else {}), "summary": summary, "changes": change, "pr": args.pr, "size": sizes, "first_commit_minutes": first_commit, "estimated_cost_usd": total_cost(rows), "agents": rows, "packages": results}, handle, indent=1)
     print(f"{len(rows)} agents -> {args.out}")
 
 

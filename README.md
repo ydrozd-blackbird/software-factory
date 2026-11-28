@@ -1,6 +1,6 @@
 # Blackbird Software Factory
 
-A Claude Code skill that turns one task into a tested feature branch and a pull request, using teams of agents sized to the work. It spends tokens to save calendar time: good research up front lets cheap agents build reliably.
+A Claude Code and Codex skill that turns one task into a tested feature branch and a pull request, using teams of agents sized to the work. It spends tokens to save calendar time: good research up front lets cheap agents build reliably.
 
 Built at [Blackbird](https://blackbird-lab.com) and shared for anyone who wants to use it.
 
@@ -33,6 +33,35 @@ To update later, run these in your terminal and restart Claude Code:
 claude plugin marketplace update blackbird-lab
 claude plugin update blackbird@blackbird-lab
 ```
+
+## Install on Codex
+
+The same repo is a Codex plugin. Codex needs to be on your `PATH` (the ChatGPT app ships it at `/Applications/ChatGPT.app/Contents/Resources/codex`). In your terminal:
+
+```bash
+codex plugin marketplace add ydrozd-blackbird/software-factory
+codex plugin add blackbird@blackbird-lab
+codex login
+```
+
+Then start Codex in your repo, open `/hooks`, and trust the plugin's start-up hook; Codex skips plugin hooks until you do, and asks again whenever the hook changes. Invoke the factory with `$software-factory` followed by your brief, or pick it from `/skills`.
+
+To update later, run `codex plugin marketplace upgrade blackbird-lab`, then `codex plugin add blackbird@blackbird-lab` again.
+
+### Claude Code and Codex
+
+The factory works the same way on both: the same sizes, spec, lanes, Git Flow, pull request, and ledger. What differs:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Models | Haiku, Sonnet, Opus, Fable | `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, overridable per run |
+| Build loop | a `Workflow` script | `scripts/codex_build.py`, which runs `codex exec` workers |
+| Waiting on agents | `Monitor` wake-ups | the lead polls the driver's status file |
+| Permissions | `.claude/settings.local.json` | the sandbox's writable roots, plus a `git` rule in `~/.codex/rules/default.rules` (or builders without a sandbox, if you choose) |
+| Ledger | a private Claude artifact and `.factory/LEDGER.html` | `.factory/LEDGER.html`, priced at OpenAI API list prices |
+| Resume | `claude --continue`, or say "resume" | `codex resume --last`, or say "resume" |
+
+Codex's sandbox keeps `.git` read-only, so builders can't commit inside it. At the start, the factory asks you to choose between two options. You can allow `git` with a rule, so git runs outside the sandbox and everything else stays sandboxed. Or you can run builders and the merger with no sandbox at all, which is simpler but lets a confused builder write outside its lane. The factory never edits your Codex config itself.
 
 ## Use
 
@@ -80,24 +109,32 @@ The stages of a full run:
 | Stage | Who | What happens |
 |---|---|---|
 | Research | Sonnet + Opus, then Fable | Sonnet covers code, web, and machine capacity; Opus covers spec, security, and architecture. A Fable architect and critics turn the findings into `SPEC.md` (Opus on medium runs). |
+| Test plan | Opus | On medium and large runs, a test planner lists the few critical rules that need tests: business rules, user-facing guarantees, architecture decisions, and integrations end to end. Each entry names the bug it would catch. |
 | Build and test | Haiku or Sonnet + Sonnet | Pairs work in separate git worktrees, usually each with its own port and database. The builder fixes critical and high bugs until none remain or the cycle limit is reached, moving up from Haiku to Sonnet, and then to higher effort, if a package keeps failing. Medium and low bugs are logged. |
 | Merge and accept | Opus + Sonnet | A merger integrates each wave. Opus then tests against the spec and Sonnet fixes what it finds. |
-| Ship | Lead session | The work goes up as `feature/`, `bugfix/`, or `hotfix/` with a pull request, following Git Flow. The factory then removes its worktrees and publishes an agent ledger. |
+| Ship | Lead session | The work goes up as `feature/`, `bugfix/`, or `hotfix/` with a pull request, following Git Flow. The factory then removes its worktrees, switches your checkout to the feature branch, starts the app, and publishes an agent ledger. |
 
 Every agent runs with an explicit model and effort level, so nothing silently inherits your session's model. Builders start on Haiku by default. To build on Sonnet from the first cycle, say "use sonnet workers" in your request; it costs more per package but fails less often. On Bedrock, Google Cloud, Microsoft Foundry, or Claude Platform on AWS, `haiku` still means Haiku 4.5, so Sonnet workers are the better choice there.
 
 The session you talk to is the lead. It dispatches agents, passes context between teams, and verifies results, but writes no product code.
+
+## Tests
+
+The factory writes tests to protect what is critical, not to prove a package was built or to raise coverage. A test must guard a business rule, something users depend on, an architecture decision, or an integration over the real path, and it must name the bug it would catch. Tests of mocks, copied constants, echoed stubs, existence checks, and source or YAML greps are left out, because they can't catch a real bug and cost time on every run.
+
+Each test is named after the rule it protects, with at most one short comment line on why, so a later developer or agent who breaks it knows what rule they hit and checks whether it changed before editing or deleting the test. Testers confirm each new test can fail by briefly breaking the code it protects. Builders follow the plan and may add a regression test for a real bug a tester found. Your repo's own test rules take precedence.
 
 ## While it runs
 
 - **Status:** the lead posts a short TL;DR of the plan when it starts, after the spec, and whenever a stage finishes. Ask "where are we?" at any time to get a new one.
 - **Corrections:** reply with a change at any time. Packages that haven't started pick it up right away, and the lead restarts any package the change affects.
 - **Decisions:** if an agent needs a call only you can make, the lead asks with a safe default and keeps the other work going. If you don't answer within 30 minutes, it uses the default, which never waives a safety rule. Only a question about a critical or high bug pauses that package; smaller questions are asked while the package finishes on the default.
-- **Interruptions:** if the network drops or the session ends, open Claude Code in the repo again. A start-up hook spots the unfinished run and Claude offers to continue it, so just say "resume". `claude --continue` reopens the original session, which is fastest because finished agents come back from cache. The run's status is kept in `.factory/run.json`, and finished packages aren't redone.
+- **Interruptions:** if the network drops or the session ends, open Claude Code (or Codex) in the repo again. A start-up hook spots the unfinished run and Claude offers to continue it, so just say "resume". `claude --continue` reopens the original session, which is fastest because finished agents come back from cache. On Codex, `codex resume --last` reopens it, and the build driver skips packages that are already clean. The run's status is kept in `.factory/run.json`, and finished packages aren't redone.
 
 ## What you get
 
 - **A pull request** whose description stands alone: what changed, how it was tested, and any open bugs. It's a draft if anything couldn't be verified.
+- **The app running on the feature branch.** Your checkout is switched to the feature branch and the app is started with the repo's own dev command, on its usual port, so you can try the change right away. The factory never picks the port or edits your env files. It skips this, and tells you why, if your checkout has uncommitted changes, the database isn't local and needs a migration, or the port is already taken. The report gives the URL, the log file, and how to stop it.
 - **A tidy `.factory/` folder**, kept out of git, with the brief, spec, results, and status. The factory deletes its worktrees, scratch files, and secrets file when it finishes.
 - **An agent ledger**, published as a private Claude artifact where that's available and saved to `.factory/LEDGER.html` either way. It opens with a TL;DR you can share: a plain-language summary of the work, its size against the S/M/L scale, the files, lines, and commits it changed, the areas of the code touched, and the PR link. Below that it shows every agent's model, timing, tokens, tool calls, and estimated cost at API list prices from Claude Code's own records, along with the size, the minutes to first commit, cost by phase, and each package's outcome and cost. It never includes prompts or agent output.
 
@@ -122,9 +159,11 @@ The session you talk to is the lead. It dispatches agents, passes context betwee
 
 ```text
 skills/software-factory/SKILL.md   The skill
-skills/software-factory/scripts/   Agent ledger generator
+skills/software-factory/references/codex.md   How the skill runs on Codex
+skills/software-factory/scripts/   Agent ledger generator and the Codex build driver
 hooks/                             Start-up hook that reports unfinished runs
-.claude-plugin/                    Claude Code plugin files
+.claude-plugin/                    Claude Code plugin files (Codex reads them too)
+.codex-plugin/                     Codex plugin listing details
 software-factory-map.html          Full visual walkthrough
 docs/factory-line.png              Diagram used in this README
 ```

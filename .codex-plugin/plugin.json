@@ -1,0 +1,39 @@
+{
+  "name": "blackbird",
+  "version": "0.2.0",
+  "description": "Software factory: turns one task into a tested feature branch and pull request, using teams of agents on cheap, mid, and strong models matched to each job.",
+  "author": {
+    "name": "Blackbird",
+    "url": "https://blackbird-lab.com"
+  },
+  "homepage": "https://github.com/ydrozd-blackbird/software-factory",
+  "repository": "https://github.com/ydrozd-blackbird/software-factory",
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "orchestration",
+    "worktrees",
+    "git-flow",
+    "software-factory",
+    "codex"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Blackbird Software Factory",
+    "shortDescription": "Turn one task into a tested pull request",
+    "longDescription": "Sizes the work, researches open questions, writes a spec, then runs cheap builders paired with testers in parallel git worktrees, moving a package up to a stronger model only when it keeps failing. A merger integrates each wave, acceptance testers check the result against the spec, and the factory opens a pull request for a developer to review. It never merges. Speed matters more than token cost here, so expect many agents.",
+    "developerName": "Blackbird",
+    "category": "Engineering",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://blackbird-lab.com",
+    "defaultPrompt": [
+      "Use $software-factory to build this feature: ",
+      "Use $software-factory to fix this bug and open a PR: "
+    ]
+  }
+}

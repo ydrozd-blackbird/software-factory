@@ -10,7 +10,7 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 | Team | Model and effort | Count | Output |
 |---|---|---|---|
 | Research | `sonnet` `medium` for the code, web, and environment angles; `opus` `medium` for spec, security, and architecture | one per open question, up to about 20 | `research/` |
-| Spec | architect and critics: `opus` on M; `fable` on L. Architect `medium`, critics `high` | 1 architect, 1-2 critics | `SPEC.md` |
+| Spec | architect and critics: `opus` on M; `fable` on L. Architect `medium`, critics `high` | 1 architect, 1-2 critics, 1 test planner (`opus` `high`) | `SPEC.md`, `TESTS.md` |
 | Implement | the worker ladder (section 5): `haiku` first by default, `sonnet` when a package keeps failing | one per package and fix attempt, ideally 100+ over the run | commits on package branches |
 | Test | `sonnet` `medium` | paired 1:1 with implementers | severity-rated reports with proof |
 | Merge + accept | `opus` `medium` to merge, `opus` `high` to judge, `sonnet` `medium` to fix | 1 merger per wave, 2-5 testers | a feature branch and a PR for developer review |
@@ -20,6 +20,10 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 **Workers:** builders start on Haiku by default. If the user asks for Sonnet workers, such as "use sonnet workers", set `workers: "sonnet"` in `run.json` and in the build workflow's `args`; every build cycle then runs on Sonnet. A change mid-run applies from the next workflow. The `haiku` alias means Haiku 5.5 only on the Anthropic API with Claude Code 2.1.293 or later; on Bedrock, Google Cloud, Microsoft Foundry, or Claude Platform on AWS it still means Haiku 4.5, so suggest Sonnet workers there.
 
 **Every lane prompt starts with:** "`cd <lane>` and run `git rev-parse --show-toplevel`. If it doesn't print `<lane>`, stop and report it." Agents start in the user's checkout, so this keeps them out of it. **Every agent prompt ends with:** "Before each step, read `<repo>/.factory/STEER.md`. Its entries override the spec. Keep each shell command to one simple line. Put anything longer, or anything with nested quotes, `$(...)`, or JSON, in a script under `<repo>/.factory/tmp/` and run it with `bash <path>`. Send JSON request bodies from files with `curl -d @<file>`." Claude Code asks before running a command it can't parse, even in permissive modes, and that prompt stalls the agent until the user answers.
+
+## Platform
+
+This skill runs on Claude Code and on Codex. You're on Codex if you have a `spawn_agent` tool, or `CODEX_THREAD_ID` is set in your shell, or you have neither an `Agent` nor a `Workflow` tool. On Codex, read `references/codex.md` in this skill's directory before you dispatch anything, and follow its substitutions. It maps the model names, agent tools, `Workflow` build loop, `Monitor`, and permission steps in this file to Codex, and runs section 5 with `scripts/codex_build.py`. Everything else here applies as written. On Claude Code, skip that file.
 
 ## Keep the user in the loop
 
@@ -33,7 +37,7 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 
 1. If this isn't a git repo, run `git init` and make an empty first commit.
 2. Add `.factory/` to `.git/info/exclude`.
-3. If `.factory/run.json` exists and its `phase` isn't `complete`, this is a resume: go to section 10. Otherwise write `run.json` with `started` (from `date -u +%Y-%m-%dT%H:%M:%SZ`), `feature`, `base`, `workers` (`haiku` unless the user asked for Sonnet), `sessions: ["${CLAUDE_SESSION_ID}"]`, and `phase: "start"`. The ledger uses `sessions` to find every agent in the run.
+3. If `.factory/run.json` exists and its `phase` isn't `complete`, this is a resume: go to section 10. Otherwise write `run.json` with `started` (from `date -u +%Y-%m-%dT%H:%M:%SZ`), `feature`, `base`, `workers` (`haiku` unless the user asked for Sonnet), `platform: "claude"`, `sessions: ["${CLAUDE_SESSION_ID}"]`, and `phase: "start"`. On Codex, `platform` is `"codex"` and the session id is `$CODEX_THREAD_ID` (see `references/codex.md`). The ledger uses `sessions` to find every agent in the run.
 
 **Pre-flight:** agents work in `<repo>-lanes/`, outside the folder the session opened in, so their edits there can prompt too. Check `.claude/settings.local.json` and `~/.claude/settings.json`. If the lanes folder isn't an allowed directory, ask the user once in your first reply to add this to `.claude/settings.local.json`, with real absolute paths and the repo's package manager. Never edit permission settings yourself. Start research while you wait, since it only reads the repo and writes to `.factory/`.
 
@@ -48,9 +52,9 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 }
 ```
 
-Update `run.json` at every phase change (`start`, `research`, `build`, `accept`, `pr`, `cleanup`, `complete`) and whenever a workflow starts or returns: set `phase` and `updated`, and keep a `workflows` list of `{runId, scriptPath, state}`, plus `pr`, `pending` decisions, the lane count, and `services`: the `base` database and any containers the factory started.
+Update `run.json` at every phase change (`start`, `research`, `build`, `accept`, `pr`, `cleanup`, `handover`, `complete`) and whenever a workflow starts or returns: set `phase` and `updated`, and keep a `workflows` list of `{runId, scriptPath, state}`, plus `pr`, `pending` decisions, the lane count, and `services`: the `base` database and any containers the factory started.
 
-**`.factory/` layout:** the lead writes `run.json`, `SIZE.md`, `BRIEF.md`, `STEER.md`, `BUGS.md`, `results.jsonl`, `SUMMARY.md`, and the ledger. The architect writes `SPEC.md` and `packages.json`, and researchers write `research/`. `lane.sh` writes `manifest`, and agents put scratch output and evidence in `tmp/`. Cleanup deletes `manifest` and `tmp/` and keeps the rest. Secrets never go in `.factory/` (section 3).
+**`.factory/` layout:** the lead writes `run.json`, `SIZE.md`, `BRIEF.md`, `STEER.md`, `BUGS.md`, `results.jsonl`, `SUMMARY.md`, and the ledger. The architect writes `SPEC.md` and `packages.json`, the test planner writes `TESTS.md` and the `tests` lists in `packages.json`, and researchers write `research/`. `lane.sh` writes `manifest`, and agents put scratch output and evidence in `tmp/`. Cleanup deletes `manifest` and `tmp/` and keeps the rest. Secrets never go in `.factory/` (section 3).
 
 **Git Flow:** run `git fetch origin` if there's a remote, then set the branch names, following any conventions the repo already uses.
 
@@ -85,8 +89,8 @@ Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` 
 **Running S:**
 
 1. Create lane 0 with `lane.sh` (section 4), with its own database if the app uses one. There's no Environment researcher on S, so the builder checks for other shared services and follows the env safety rules.
-2. One Opus agent at `medium`, labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change with tests, and commits to `$FEATURE`.
-3. In parallel and read-only, one Sonnet tester at `medium`, labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims.
+2. One Opus agent at `medium`, labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change, writes tests only for the critical rules it touches (see Tests, in section 3), and commits to `$FEATURE`.
+3. In parallel and read-only, one Sonnet tester at `medium`, labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims. It also checks the tests against the Tests rule in section 3: a critical rule with no test, or a test the rule says not to write, is a high bug.
 4. If there are blocking bugs, the same Opus agent, continued with `SendMessage` where available or restarted with the report, fixes them on `$FEATURE`, then both reviewers run again. Stop after 3 cycles and open a draft PR if anything is still blocking.
 5. Log medium and low bugs to `.factory/BUGS.md`, then continue at section 7.
 
@@ -101,15 +105,35 @@ Dispatch one agent per angle below that has open questions from section 2, label
 - **Architect:** scalability, only as far as this task needs it
 - **Environment:** capacity, shared services, and lane setup (section 4); on L, always run this one
 
-An architect then writes `.factory/SPEC.md` from the brief and the findings. 1-2 critics attack it for safety and buildability, and check that everything in the brief is either covered or explicitly out of scope. Revise once. On M, the one critic edits the spec directly, and there's no separate revision. Don't wait for the critics: once the architect's draft exists, create lanes 0 and 1 and start the foundation build (section 5). Critics run alongside it and only change later waves. The spec must contain:
+An architect then writes `.factory/SPEC.md` from the brief and the findings. 1-2 critics attack it for safety and buildability, and check that everything in the brief is either covered or explicitly out of scope. Revise once. On M, the one critic edits the spec directly, and there's no separate revision. Don't wait for the critics: once the architect's draft and `TESTS.md` exist, create lanes 0 and 1 and start the foundation build (section 5). Critics run alongside it and only change later waves. The spec must contain:
 
 1. Decisions, reusing the repo's existing stack and patterns; anything new needs a stated reason
 2. Foundation: shared contracts, schema, and types, built first
-3. Work packages small enough for the first rung of the worker ladder: id, exact files owned, no file in two parallel packages, dependency waves, `deps`, and done-checks. Also write them to `.factory/packages.json` as `{"waves": [[package, ...], ...]}`; the build workflow takes this, plus `workers`, as its `args`
+3. Work packages small enough for the first rung of the worker ladder: id, exact files owned, no file in two parallel packages, dependency waves, `deps`, and done-checks. A done-check names behaviour that works, never "has tests"; the test planner adds each package's `tests` list later. Also write them to `.factory/packages.json` as `{"waves": [[package, ...], ...]}`; the build workflow takes this, plus `workers`, as its `args`
 4. Lane plan: count, ports, databases, mocks, and any other shared service each lane must not touch
 5. Secrets needed, and the mock to use until they exist
 
 **Secrets:** don't stop to ask or take them in chat. List each one in the spec. They go in `<repo>-lanes/.secrets.env` with mode 600, never in `.factory/`, and cleanup deletes the file. A `DB_URL` with a password goes there too. Agents load it with `set -a; . <file>; set +a` and never print it. Continue with mocks, and name what's missing in the PR.
+
+### Tests
+
+Tests protect what is critical, so that a later agent or developer who doesn't know a decision can't break it unnoticed. When one fails, the reader should learn what rule they're about to break, and decide whether the rule changed before they touch the test. Coverage, counts, and proof that a package was built are not goals: every extra test costs tokens to write and time on every run.
+
+**Critical means one of these:**
+- **Business:** a rule the business depends on, such as pricing, state transitions, limits, time windows, or permissions.
+- **Users:** something a user would lose or be harmed by, such as data loss, a missed order, a duplicate action, or a wrong number on screen.
+- **Architecture:** a decision that keeps the system correct or scalable, such as idempotency, ordering, single-flight, a cache rule, or isolation between tenants.
+- **Transport:** an integration end to end over the real path, such as the real API client against a server, realtime with reconnect and replay, or a queue round trip.
+
+A UI test counts only when the screen encodes a rule, such as an aging colour that switches at exactly 5 minutes. Markup and layout don't count.
+
+**Don't write:** tests of mocks or dev stand-ins, copied constants or config values, stubs or props echoed back, existence or export checks, greps of source, YAML, or Markdown (use a lint rule), type re-checks, framework behaviour, or a second test of what another test already covers. The repo's own test rules in `CLAUDE.md` or its contributing docs override this list. Never delete tests that existed before the run; list weak ones in the PR as a follow-up.
+
+**Test plan:** on M and L, one Opus agent at `high`, labeled `test plan`, writes `.factory/TESTS.md` from the brief, the research, and the architect's draft, before the foundation build starts. It has a hard word limit of 800. Each entry has the rule it protects in plain words, why it matters (its category and its source in `BRIEF.md` or `SPEC.md`), the realistic bug that would make it fail, the level (unit, integration, or end to end), and the package that writes it. Give every package that has entries a `tests` list of their ids in `packages.json`. End with what is deliberately not tested and why. Aim for the fewest tests that cover every critical rule; a package with no critical rule gets no tests. On S, the builder applies the same rule without a plan, and the critic checks it.
+
+**Every test names its rule.** Name the test after the rule it protects, in plain words, such as "undo expires at exactly 5 seconds", not after the function. Add one short comment line only when the reason isn't obvious from the name, such as "kitchens rely on replay to recover orders missed while offline". No comment blocks, package ids, or `TESTS.md` references: the plan isn't committed, so the name and that line are what later readers see.
+
+**Regression tests:** when a tester finds a real critical or high bug, the fix adds one test, named after the bug, that fails without the fix. That is the only test a builder may add outside the plan. Any other test outside the plan must guard a critical rule, and the builder lists it, with the bug it catches, in its final message.
 
 ## 4. Lanes
 
@@ -215,8 +239,8 @@ git add -u; git diff --cached --quiet || git commit -qm "wip: interrupted"
 git switch -q factory/<package> 2>/dev/null || git switch -qc factory/<package> "$FEATURE"
 ```
 
-- **Implementer prompt:** absolute paths to `SPEC.md` and the lane, the package text, owned files, the done-check, the tester's last report, and "write tests for your package; commit only your files on the package branch. Finish within 20 minutes. Never wait more than 10 minutes on one command: run it in the background with its output in `.factory/tmp/`, commit what you have, and say what's still running. Commit after each working step, since an outage loses anything uncommitted."
-- **Tester prompt:** absolute lane path, port, acceptance criteria, and "restart the app on the latest commit, run the tests and drive the feature, reproduce each bug twice, cite evidence, do not edit code. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. Report within 5 minutes of the done-check passing, and drive the UI at most twice. If a blocking bug from the last report is still there, or fixing it needs a `CLAUDE.md` rule changed, a safety test removed, or work outside the package, set `decision` on that bug to a question for the user with a safe default. If a permission prompt or auto mode refuses a command, don't work around it: report a critical bug with the refused command as evidence and a `decision` asking the user to allow it."
+- **Implementer prompt:** absolute paths to `SPEC.md` and the lane, the package text, owned files, the done-check, the package's entries from `TESTS.md` copied in full, the Tests rule from section 3, and the tester's last report, and "write exactly the planned tests, each named after its rule, plus one regression test for each critical or high bug the last report proved; add no others unless they guard a critical rule, and list those with the bug each catches. While you work, run only your package's tests and the typecheck; the merger runs the full suite. Commit only your files on the package branch. Finish within 20 minutes. Never wait more than 10 minutes on one command: run it in the background with its output in `.factory/tmp/`, commit what you have, and say what's still running. Commit after each working step, since an outage loses anything uncommitted."
+- **Tester prompt:** absolute lane path, port, acceptance criteria, the package's `TESTS.md` entries, the Tests rule from section 3, and "restart the app on the latest commit, run the package's tests and drive the feature, reproduce each bug twice, cite evidence, do not edit code except for this check: for each test the package added, break the code it protects the way its `TESTS.md` entry or regression bug says, run that test, confirm it fails, then restore the file with `git checkout -- <file>` and confirm `git status` is clean. A test that still passes, a planned test that's missing, or a test the rule says not to write is a high bug, and the fix for the last one is to delete it. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. Report within 5 minutes of the done-check passing, and drive the UI at most twice. If a blocking bug from the last report is still there, or fixing it needs a `CLAUDE.md` rule changed, a safety test removed, or work outside the package, set `decision` on that bug to a question for the user with a safe default. If a permission prompt or auto mode refuses a command, don't work around it: report a critical bug with the refused command as evidence and a `decision` asking the user to allow it."
 - **`BUGS` schema:** `{ran: {app_started, commands: [], tests: {passed, failed, skipped}}, bugs: [{title, severity: critical|high|medium|low, repro, expected, actual, evidence, files, decision?}]}`
 - **Severity:** the next build cycle fixes critical and high bugs and failing tests. Medium and low bugs are logged, not fixed.
 - **Exit:** no blocking bugs with proof that testing ran, or max cycles, whichever comes first. A report with no proof is `unverified`. `unverified`, `needs-decision`, and `blocked` packages never count as clean or get merged. Packages depending on them are `blocked` too. A `decision` on a medium or low bug never stops a package: the package finishes on the default, and the lead adds the question to `STEER.md` as `pending` and asks the user. If the answer differs from the default, steering reruns that package.
@@ -226,7 +250,7 @@ git switch -q factory/<package> 2>/dev/null || git switch -qc factory/<package> 
 
 **After each wave:** one Opus merger works in lane 0. It merges each `clean` package branch into `$FEATURE` one at a time, resolves conflicts against the spec, and runs the build and tests after each merge. New packages branch from the merged `$FEATURE`.
 
-**After the last wave:** Opus testers at `high` run acceptance in lane 0 in parallel, read-only, against `SPEC.md` and `BRIEF.md`. One Sonnet fixer at `medium` at a time, since it edits the integrated branch, commits fixes to `$FEATURE` in lane 0, under the same exit rule, and testers retest after each round.
+**After the last wave:** Opus testers at `high` run acceptance in lane 0 in parallel, read-only, against `SPEC.md` and `BRIEF.md`. One of them, labeled `accept tests`, checks the whole test diff against `TESTS.md` and the Tests rule in section 3: every planned test exists and is named after its rule, and no test the rule says not to write got in. It runs the full suite once. One Sonnet fixer at `medium` at a time, since it edits the integrated branch, commits fixes to `$FEATURE` in lane 0, under the same exit rule, and testers retest after each round.
 
 Integration and acceptance never run as one long agent. Split the checks into packages of about 20 minutes, run them in parallel across idle lanes, and run anything longer, such as load tests, as a background command that a fresh tester reads back.
 
@@ -239,7 +263,7 @@ The factory's deliverable is a PR a developer can review. A developer merges it;
 3. Run `git push -u origin $FEATURE` from lane 0 and open a PR into the Git Flow base with the repo's tool (`gh pr create`, `glab mr create`).
 4. Mark it ready for review only when step 1 passed and every package is `clean`. Otherwise open it as a draft.
 
-The PR description must stand alone, because `.factory/` isn't committed. Include what changed and why, key decisions from the spec, the end of the build and test output, open medium and low bugs, anything `blocked` or `unverified`, and secrets or env vars to provision.
+The PR description must stand alone, because `.factory/` isn't committed. Include what changed and why, key decisions from the spec, the critical rules the new tests protect and where each test lives, what was deliberately left untested, the end of the build and test output, open medium and low bugs, anything `blocked` or `unverified`, and secrets or env vars to provision.
 
 If there's no remote, or the push or PR fails, keep the branch and put the reason in the report.
 
@@ -252,6 +276,17 @@ Run cleanup once the PR is open, or when the run stops for good, but not while i
 3. Run `git -C <lane 0 path> branch -d factory/<package>` for each package. Git refuses unmerged branches; keep those and report them.
 4. Remove lane 0 the same way, last, keeping the `$FEATURE` branch.
 5. Delete `<repo>-lanes/.secrets.env` and `<repo>-lanes/data/`, remove the `<repo>-lanes/` folder if it's empty, then delete `.factory/tmp/` and `.factory/manifest`.
+
+**Hand over a running app.** The user should come back to their own checkout on `$FEATURE` with the app already running, so they can try it before reading the PR. Lane 0 is gone now, so the branch is free to check out. Set `phase` to `handover`, then:
+
+1. In the user's checkout, run `git status --porcelain`. If it lists changes, don't switch, stash, or commit them: skip the rest and give the user the commands in the report. Otherwise run `git switch $FEATURE` and leave it checked out.
+2. If the lockfile differs from the branch the user was on, install dependencies with the repo's package manager.
+3. If `$FEATURE` adds migrations, run the repo's migrate command only when the user's env points the database at `localhost`, and say so in the report. Otherwise don't start the app, and name the command to run. Never reset or seed the user's database.
+4. Start the app the way the repo documents it: the dev command from the README, `package.json` scripts, `Makefile`, `Procfile`, or `docker compose`. Don't pass a port or edit env files, so it runs on its own default or whatever the user's `.env` sets. Write the command to `.factory/dev.sh` as `nohup <command> > <repo>/.factory/dev.log 2>&1 &` and run `bash .factory/dev.sh` from the repo root.
+5. Find the URL in `dev.log`, or the port with `lsof -nP -iTCP -sTCP:LISTEN`, and check that it answers with `curl -sI <url>`, waiting up to 2 minutes. If the port is taken by something else, don't stop that process: report what holds it, and accept another port only if the app picks one on its own. If the app won't start, report the end of `dev.log`.
+6. Record `handover` in `run.json`: `{branch, command, url, log}`, or `{branch, skipped: <reason>}`. Cleanup never stops this server, because it now belongs to the user. Tell them how to stop it.
+
+If the repo has nothing to run, such as a library or CLI, switch the branch and skip the start. Give the test command instead.
 
 ## 9. Ledger and report
 
@@ -267,13 +302,15 @@ The ledger shows the size, the minutes from invocation to first product commit, 
 
 If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and share the link. It's private until the user shares it. Otherwise, give the file's path.
 
-**Report:** the PR link, the ledger link, what was built, verification evidence, open medium and low bugs, anything `blocked`, `unverified`, or `needs-decision`, and secrets still needed. Then set `phase` to `complete` in `run.json`. A run is complete when the PR is open, or the branch is kept with a stated reason, and cleanup and the ledger are done.
+**Report:** the PR link, the ledger link, the running app's URL and the branch the checkout is on (or why the handover was skipped), what was built, verification evidence, open medium and low bugs, anything `blocked`, `unverified`, or `needs-decision`, and secrets still needed. Then set `phase` to `complete` in `run.json`. A run is complete when the PR is open, or the branch is kept with a stated reason, and cleanup, the handover, and the ledger are done.
 
 ## 10. Resume
 
 Resume on `/blackbird:software-factory resume`, when the user says resume or continue, or whenever the skill starts and `run.json` shows a `phase` other than `complete`. The plugin's start-up hook tells you when a session opens in a repo with an unfinished run. Post a TL;DR of where the run stopped, then:
 
-1. Read `run.json`, `results.jsonl`, and `STEER.md`, and add `${CLAUDE_SESSION_ID}` to `sessions` if it's missing. Run `git for-each-ref refs/heads/factory/` and `git log $BASE..$FEATURE` to see which packages are committed and merged.
+1. Read `run.json`, `results.jsonl`, and `STEER.md`, and add `${CLAUDE_SESSION_ID}` (on Codex, `$CODEX_THREAD_ID`) to `sessions` if it's missing. Run `git for-each-ref refs/heads/factory/` and `git log $BASE..$FEATURE` to see which packages are committed and merged.
 2. Run `git worktree prune`, then recreate the lanes in `manifest` with `lane.sh`, taking `DB_URL` from `.secrets.env`. Work that wasn't committed in a lost lane is gone.
 3. In the same session, relaunch the last workflow with `resumeFromRunId`. In a new session, start the build workflow with only the waves and packages that aren't `clean`, plus `workers`, as its `args`, leaving `packages.json` as it is. A package that already has a branch continues on it, because the package-start commands switch to the existing branch.
 4. Update `run.json` before dispatching anything.
+
+If the run stopped in `handover`, check whether `handover.url` still answers before starting the app again, and finish the remaining handover steps.
