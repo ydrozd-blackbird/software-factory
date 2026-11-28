@@ -91,7 +91,9 @@ The session you talk to is the lead. It dispatches agents, passes context betwee
 
 ## Tests
 
-The factory writes tests to protect what is critical, not to prove a package was built or to raise coverage. A test must guard a business rule, something users depend on, an architecture decision, or an integration over the real path, and it must name the bug it would catch. Tests of mocks, copied constants, echoed stubs, existence checks, and source or YAML greps are left out, because they can't catch a real bug and cost time on every run.
+The factory writes tests to protect what is critical, not to prove a package was built or to raise coverage. A test must guard a business rule, something users depend on, an architecture decision, or an integration or contract that others rely on, and it must name the bug it would catch. Each rule gets its boundary, failure, and race cases, not just the happy path. Mocks set up the situation a rule depends on, but no test asserts what a mock returns. Copied constants, echoed stubs, existence checks, and source or YAML greps are left out, because they can't catch a real bug and cost time on every run.
+
+The test planner keeps a log of the product decisions the tests assert, marking the ones it assumed from your brief, and the PR lists them so you can correct any. When an existing test fails, the builder works out whether its decision still holds before touching it, and asks the test planner when it can't tell. The factory never stops to ask you about tests.
 
 Each test is named after the rule it protects, with at most one short comment line on why, so a later developer or agent who breaks it knows what rule they hit and checks whether it changed before editing or deleting the test. Testers confirm each new test can fail by briefly breaking the code it protects. Builders follow the plan and may add a regression test for a real bug a tester found. Your repo's own test rules take precedence.
 
