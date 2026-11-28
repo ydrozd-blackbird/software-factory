@@ -338,8 +338,8 @@ class Driver:
         where = (f"This package's planned tests are entries {', '.join(map(str, ids))} in `{plan}`; read them in full. "
                  if ids and os.path.exists(plan) else "This package has no planned tests. ")
         return (where + f"The test rule is the \"Tests\" subsection of section 3 in `{skill}`: test only critical business, user, "
-                "architecture, and transport rules, never mocks, copied constants, echoed stubs, existence checks, or greps, and put "
-                "a Protects / Why / Breaks if comment above every test.\n")
+                "architecture, and transport rules, never mocks, copied constants, echoed stubs, existence checks, or greps, and name "
+                "every test after the rule it protects, with at most one short comment line on why.\n")
 
     def build_prompt(self, p, lane, cycle, last):
         branch = f"factory/{p['id']}"
@@ -355,8 +355,8 @@ class Driver:
             f"Spec: `{self.factory}/SPEC.md`. Feature branch: `{self.feature}`. Package branch: `{branch}`.\n"
             + self.env_text(lane) + "\n" + self.package_text(p) + "\n" + start + fix
             + "\n" + self.tests_text(p)
-            + "Write exactly the planned tests, each with its comment, plus one regression test for each critical or high bug the last "
-            "report proved; add no others unless their `Breaks if` names a critical bug, and list those. While you work, run only your "
+            + "Write exactly the planned tests, each named after its rule, plus one regression test for each critical or high bug the last "
+            "report proved; add no others unless they guard a critical rule, and list those with the bug each catches. While you work, run only your "
             "package's tests and the typecheck; the merger runs the full suite. Commit only your files on the package branch. "
             "Finish within 20 minutes. "
             f"Never wait more than 10 minutes on one command: run it in the background with its output in `{self.factory}/tmp/`, "
@@ -374,7 +374,7 @@ class Driver:
             + "\n" + self.tests_text(p)
             + "Restart the app on the latest commit, run the package's tests and drive the feature, reproduce each bug twice, cite "
             "evidence, do not edit code except for this check: for each test the package added, break the code it protects the way "
-            "its `Breaks if` line says, run that test, confirm it fails, then restore the file from HEAD with a script that runs "
+            "its `TESTS.md` entry or regression bug says, run that test, confirm it fails, then restore the file from HEAD with a script that runs "
             "`git show HEAD:<path> > <path>` (`.git` is read-only in your sandbox, so don't use `git checkout`) and confirm "
             "`git diff --quiet` succeeds. A test that still passes, a planned test that's missing, or a test the rule says not to "
             "write is a high bug, and the fix for the last one is to delete it. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. "

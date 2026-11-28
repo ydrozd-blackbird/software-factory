@@ -18,6 +18,7 @@ Read this when the skill runs in Codex. SKILL.md still applies: sizing, research
 | `.claude/settings.local.json` pre-flight | the Codex pre-flight below |
 | `CLAUDE.md` rules | `AGENTS.md` rules, and `CLAUDE.md` too if the repo has one |
 | `Artifact` | none: give the path to `.factory/LEDGER.html` |
+| `git checkout -- <file>` in the tester's break-and-restore check | `git show HEAD:<path> > <path>` in a script |
 | transcripts in `~/.claude/projects/` | `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread id>.jsonl` |
 
 ## Model tiers
@@ -138,3 +139,11 @@ Run the ledger as in SKILL.md. It reads `platform`, `sessions`, `run_tag`, and `
 ## Resume
 
 Follow section 10 with these changes. Add `$CODEX_THREAD_ID` to `sessions`. Instead of `resumeFromRunId`, re-run the driver over the same waves: clean packages are skipped, merged branches aren't merged again, and other packages restart on their branches. The user can reopen the original lead with `codex resume --last` (or `codex resume <id>` with an id from `sessions`). That only restores the conversation. Driver workers aren't cached, so an interrupted package restarts its current cycle.
+
+## Tests
+
+The Tests rule in SKILL.md section 3 applies as written. The driver gives each builder and tester the package's `tests` ids from `packages.json` and points them to `TESTS.md` and the rule. On Codex, testers run in `workspace-write`, where `.git` is read-only, so their break-and-restore check puts the file back with `git show HEAD:<path> > <path>` in a script, not `git checkout`. Spawned S testers and critics get the same instruction.
+
+## Handover
+
+Section 8's handover applies as written. The dev server must outlive your command and bind a local port, which the sandbox may not allow, so run `bash .factory/dev.sh` with escalated permissions (one approval) and the `curl` check the same way. If the user declines, switch the branch and give them the start command instead.
