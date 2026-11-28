@@ -93,7 +93,7 @@ The session you talk to is the lead. It dispatches agents, passes context betwee
 
 The factory writes tests to protect what is critical, not to prove a package was built or to raise coverage. A test must guard a business rule, something users depend on, an architecture decision, or an integration over the real path, and it must name the bug it would catch. Tests of mocks, copied constants, echoed stubs, existence checks, and source or YAML greps are left out, because they can't catch a real bug and cost time on every run.
 
-Each test carries a short comment saying what rule it protects, why, and what bug breaks it, so a later developer or agent knows to check whether the rule changed before editing or deleting it. Testers confirm each new test can fail by briefly breaking the code it protects. Builders follow the plan and may add a regression test for a real bug a tester found. Your repo's own test rules take precedence.
+Each test is named after the rule it protects, with at most one short comment line on why, so a later developer or agent who breaks it knows what rule they hit and checks whether it changed before editing or deleting the test. Testers confirm each new test can fail by briefly breaking the code it protects. Builders follow the plan and may add a regression test for a real bug a tester found. Your repo's own test rules take precedence.
 
 ## While it runs
 
