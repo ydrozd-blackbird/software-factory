@@ -80,6 +80,7 @@ The stages of a full run:
 | Stage | Who | What happens |
 |---|---|---|
 | Research | Sonnet + Opus, then Fable | Sonnet covers code, web, and machine capacity; Opus covers spec, security, and architecture. A Fable architect and critics turn the findings into `SPEC.md` (Opus on medium runs). |
+| Test plan | Opus | On medium and large runs, a test planner lists the few critical rules that need tests: business rules, user-facing guarantees, architecture decisions, and integrations end to end. Each entry names the bug it would catch. |
 | Build and test | Haiku or Sonnet + Sonnet | Pairs work in separate git worktrees, usually each with its own port and database. The builder fixes critical and high bugs until none remain or the cycle limit is reached, moving up from Haiku to Sonnet, and then to higher effort, if a package keeps failing. Medium and low bugs are logged. |
 | Merge and accept | Opus + Sonnet | A merger integrates each wave. Opus then tests against the spec and Sonnet fixes what it finds. |
 | Ship | Lead session | The work goes up as `feature/`, `bugfix/`, or `hotfix/` with a pull request, following Git Flow. The factory then removes its worktrees, switches your checkout to the feature branch, starts the app, and publishes an agent ledger. |
@@ -87,6 +88,12 @@ The stages of a full run:
 Every agent runs with an explicit model and effort level, so nothing silently inherits your session's model. Builders start on Haiku by default. To build on Sonnet from the first cycle, say "use sonnet workers" in your request; it costs more per package but fails less often. On Bedrock, Google Cloud, Microsoft Foundry, or Claude Platform on AWS, `haiku` still means Haiku 4.5, so Sonnet workers are the better choice there.
 
 The session you talk to is the lead. It dispatches agents, passes context between teams, and verifies results, but writes no product code.
+
+## Tests
+
+The factory writes tests to protect what is critical, not to prove a package was built or to raise coverage. A test must guard a business rule, something users depend on, an architecture decision, or an integration over the real path, and it must name the bug it would catch. Tests of mocks, copied constants, echoed stubs, existence checks, and source or YAML greps are left out, because they can't catch a real bug and cost time on every run.
+
+Each test carries a short comment saying what rule it protects, why, and what bug breaks it, so a later developer or agent knows to check whether the rule changed before editing or deleting it. Testers confirm each new test can fail by briefly breaking the code it protects. Builders follow the plan and may add a regression test for a real bug a tester found. Your repo's own test rules take precedence.
 
 ## While it runs
 

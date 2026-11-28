@@ -10,7 +10,7 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 | Team | Model and effort | Count | Output |
 |---|---|---|---|
 | Research | `sonnet` `medium` for the code, web, and environment angles; `opus` `medium` for spec, security, and architecture | one per open question, up to about 20 | `research/` |
-| Spec | architect and critics: `opus` on M; `fable` on L. Architect `medium`, critics `high` | 1 architect, 1-2 critics | `SPEC.md` |
+| Spec | architect and critics: `opus` on M; `fable` on L. Architect `medium`, critics `high` | 1 architect, 1-2 critics, 1 test planner (`opus` `high`) | `SPEC.md`, `TESTS.md` |
 | Implement | the worker ladder (section 5): `haiku` first by default, `sonnet` when a package keeps failing | one per package and fix attempt, ideally 100+ over the run | commits on package branches |
 | Test | `sonnet` `medium` | paired 1:1 with implementers | severity-rated reports with proof |
 | Merge + accept | `opus` `medium` to merge, `opus` `high` to judge, `sonnet` `medium` to fix | 1 merger per wave, 2-5 testers | a feature branch and a PR for developer review |
@@ -50,7 +50,7 @@ You are the **lead**. You dispatch, pass context between teams, and verify. Prod
 
 Update `run.json` at every phase change (`start`, `research`, `build`, `accept`, `pr`, `cleanup`, `handover`, `complete`) and whenever a workflow starts or returns: set `phase` and `updated`, and keep a `workflows` list of `{runId, scriptPath, state}`, plus `pr`, `pending` decisions, the lane count, and `services`: the `base` database and any containers the factory started.
 
-**`.factory/` layout:** the lead writes `run.json`, `SIZE.md`, `BRIEF.md`, `STEER.md`, `BUGS.md`, `results.jsonl`, `SUMMARY.md`, and the ledger. The architect writes `SPEC.md` and `packages.json`, and researchers write `research/`. `lane.sh` writes `manifest`, and agents put scratch output and evidence in `tmp/`. Cleanup deletes `manifest` and `tmp/` and keeps the rest. Secrets never go in `.factory/` (section 3).
+**`.factory/` layout:** the lead writes `run.json`, `SIZE.md`, `BRIEF.md`, `STEER.md`, `BUGS.md`, `results.jsonl`, `SUMMARY.md`, and the ledger. The architect writes `SPEC.md` and `packages.json`, the test planner writes `TESTS.md` and the `tests` lists in `packages.json`, and researchers write `research/`. `lane.sh` writes `manifest`, and agents put scratch output and evidence in `tmp/`. Cleanup deletes `manifest` and `tmp/` and keeps the rest. Secrets never go in `.factory/` (section 3).
 
 **Git Flow:** run `git fetch origin` if there's a remote, then set the branch names, following any conventions the repo already uses.
 
@@ -85,8 +85,8 @@ Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` 
 **Running S:**
 
 1. Create lane 0 with `lane.sh` (section 4), with its own database if the app uses one. There's no Environment researcher on S, so the builder checks for other shared services and follows the env safety rules.
-2. One Opus agent at `medium`, labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change with tests, and commits to `$FEATURE`.
-3. In parallel and read-only, one Sonnet tester at `medium`, labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims.
+2. One Opus agent at `medium`, labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change, writes tests only for the critical rules it touches (see Tests, in section 3), and commits to `$FEATURE`.
+3. In parallel and read-only, one Sonnet tester at `medium`, labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims. It also checks the tests against the Tests rule in section 3: a critical rule with no test, or a test the rule says not to write, is a high bug.
 4. If there are blocking bugs, the same Opus agent, continued with `SendMessage` where available or restarted with the report, fixes them on `$FEATURE`, then both reviewers run again. Stop after 3 cycles and open a draft PR if anything is still blocking.
 5. Log medium and low bugs to `.factory/BUGS.md`, then continue at section 7.
 
@@ -101,15 +101,44 @@ Dispatch one agent per angle below that has open questions from section 2, label
 - **Architect:** scalability, only as far as this task needs it
 - **Environment:** capacity, shared services, and lane setup (section 4); on L, always run this one
 
-An architect then writes `.factory/SPEC.md` from the brief and the findings. 1-2 critics attack it for safety and buildability, and check that everything in the brief is either covered or explicitly out of scope. Revise once. On M, the one critic edits the spec directly, and there's no separate revision. Don't wait for the critics: once the architect's draft exists, create lanes 0 and 1 and start the foundation build (section 5). Critics run alongside it and only change later waves. The spec must contain:
+An architect then writes `.factory/SPEC.md` from the brief and the findings. 1-2 critics attack it for safety and buildability, and check that everything in the brief is either covered or explicitly out of scope. Revise once. On M, the one critic edits the spec directly, and there's no separate revision. Don't wait for the critics: once the architect's draft and `TESTS.md` exist, create lanes 0 and 1 and start the foundation build (section 5). Critics run alongside it and only change later waves. The spec must contain:
 
 1. Decisions, reusing the repo's existing stack and patterns; anything new needs a stated reason
 2. Foundation: shared contracts, schema, and types, built first
-3. Work packages small enough for the first rung of the worker ladder: id, exact files owned, no file in two parallel packages, dependency waves, `deps`, and done-checks. Also write them to `.factory/packages.json` as `{"waves": [[package, ...], ...]}`; the build workflow takes this, plus `workers`, as its `args`
+3. Work packages small enough for the first rung of the worker ladder: id, exact files owned, no file in two parallel packages, dependency waves, `deps`, and done-checks. A done-check names behaviour that works, never "has tests"; the test planner adds each package's `tests` list later. Also write them to `.factory/packages.json` as `{"waves": [[package, ...], ...]}`; the build workflow takes this, plus `workers`, as its `args`
 4. Lane plan: count, ports, databases, mocks, and any other shared service each lane must not touch
 5. Secrets needed, and the mock to use until they exist
 
 **Secrets:** don't stop to ask or take them in chat. List each one in the spec. They go in `<repo>-lanes/.secrets.env` with mode 600, never in `.factory/`, and cleanup deletes the file. A `DB_URL` with a password goes there too. Agents load it with `set -a; . <file>; set +a` and never print it. Continue with mocks, and name what's missing in the PR.
+
+### Tests
+
+Tests protect what is critical, so that a later agent or developer who doesn't know a decision can't break it unnoticed. When one fails, the reader should learn what rule they're about to break, and decide whether the rule changed before they touch the test. Coverage, counts, and proof that a package was built are not goals: every extra test costs tokens to write and time on every run.
+
+**Critical means one of these:**
+- **Business:** a rule the business depends on, such as pricing, state transitions, limits, time windows, or permissions.
+- **Users:** something a user would lose or be harmed by, such as data loss, a missed order, a duplicate action, or a wrong number on screen.
+- **Architecture:** a decision that keeps the system correct or scalable, such as idempotency, ordering, single-flight, a cache rule, or isolation between tenants.
+- **Transport:** an integration end to end over the real path, such as the real API client against a server, realtime with reconnect and replay, or a queue round trip.
+
+A UI test counts only when the screen encodes a rule, such as an aging colour that switches at exactly 5 minutes. Markup and layout don't count.
+
+**Don't write:** tests of mocks or dev stand-ins, copied constants or config values, stubs or props echoed back, existence or export checks, greps of source, YAML, or Markdown (use a lint rule), type re-checks, framework behaviour, or a second test of what another test already covers. The repo's own test rules in `CLAUDE.md` or its contributing docs override this list. Never delete tests that existed before the run; list weak ones in the PR as a follow-up.
+
+**Test plan:** on M and L, one Opus agent at `high`, labeled `test plan`, writes `.factory/TESTS.md` from the brief, the research, and the architect's draft, before the foundation build starts. It has a hard word limit of 800. Each entry has the rule it protects in plain words, why it matters (its category and its source in `BRIEF.md` or `SPEC.md`), the realistic bug that would make it fail, the level (unit, integration, or end to end), and the package that writes it. Give every package that has entries a `tests` list of their ids in `packages.json`. End with what is deliberately not tested and why. Aim for the fewest tests that cover every critical rule; a package with no critical rule gets no tests. On S, the builder applies the same rule without a plan, and the critic checks it.
+
+**Every test explains itself.** Put a short comment above each test, in the repo's language:
+
+```text
+Protects: <the rule, in plain words>
+Why: <the business, user, architecture, or transport reason, and the decision behind it>
+Breaks if: <the bug this catches>
+Before changing or deleting this test, check whether the rule itself changed.
+```
+
+The plan and `.factory/` aren't committed, so this comment is what future readers see. Write it for someone who never saw the spec: no package ids or `TESTS.md` references.
+
+**Regression tests:** when a tester finds a real critical or high bug, the fix adds one test that fails without the fix, with the same comment. That is the only test a builder may add outside the plan. Any other test outside the plan needs its `Breaks if` line to name a critical bug, and the builder lists it in its final message.
 
 ## 4. Lanes
 
@@ -215,8 +244,8 @@ git add -u; git diff --cached --quiet || git commit -qm "wip: interrupted"
 git switch -q factory/<package> 2>/dev/null || git switch -qc factory/<package> "$FEATURE"
 ```
 
-- **Implementer prompt:** absolute paths to `SPEC.md` and the lane, the package text, owned files, the done-check, the tester's last report, and "write tests for your package; commit only your files on the package branch. Finish within 20 minutes. Never wait more than 10 minutes on one command: run it in the background with its output in `.factory/tmp/`, commit what you have, and say what's still running. Commit after each working step, since an outage loses anything uncommitted."
-- **Tester prompt:** absolute lane path, port, acceptance criteria, and "restart the app on the latest commit, run the tests and drive the feature, reproduce each bug twice, cite evidence, do not edit code. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. Report within 5 minutes of the done-check passing, and drive the UI at most twice. If a blocking bug from the last report is still there, or fixing it needs a `CLAUDE.md` rule changed, a safety test removed, or work outside the package, set `decision` on that bug to a question for the user with a safe default. If a permission prompt or auto mode refuses a command, don't work around it: report a critical bug with the refused command as evidence and a `decision` asking the user to allow it."
+- **Implementer prompt:** absolute paths to `SPEC.md` and the lane, the package text, owned files, the done-check, the package's entries from `TESTS.md` copied in full, the Tests rule from section 3, and the tester's last report, and "write exactly the planned tests, each with its comment, plus one regression test for each critical or high bug the last report proved; add no others unless their `Breaks if` names a critical bug, and list those. While you work, run only your package's tests and the typecheck; the merger runs the full suite. Commit only your files on the package branch. Finish within 20 minutes. Never wait more than 10 minutes on one command: run it in the background with its output in `.factory/tmp/`, commit what you have, and say what's still running. Commit after each working step, since an outage loses anything uncommitted."
+- **Tester prompt:** absolute lane path, port, acceptance criteria, the package's `TESTS.md` entries, the Tests rule from section 3, and "restart the app on the latest commit, run the package's tests and drive the feature, reproduce each bug twice, cite evidence, do not edit code except for this check: for each test the package added, break the code it protects the way its `Breaks if` line says, run that test, confirm it fails, then restore the file with `git checkout -- <file>` and confirm `git status` is clean. A test that still passes, a planned test that's missing, or a test the rule says not to write is a high bug, and the fix for the last one is to delete it. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. Report within 5 minutes of the done-check passing, and drive the UI at most twice. If a blocking bug from the last report is still there, or fixing it needs a `CLAUDE.md` rule changed, a safety test removed, or work outside the package, set `decision` on that bug to a question for the user with a safe default. If a permission prompt or auto mode refuses a command, don't work around it: report a critical bug with the refused command as evidence and a `decision` asking the user to allow it."
 - **`BUGS` schema:** `{ran: {app_started, commands: [], tests: {passed, failed, skipped}}, bugs: [{title, severity: critical|high|medium|low, repro, expected, actual, evidence, files, decision?}]}`
 - **Severity:** the next build cycle fixes critical and high bugs and failing tests. Medium and low bugs are logged, not fixed.
 - **Exit:** no blocking bugs with proof that testing ran, or max cycles, whichever comes first. A report with no proof is `unverified`. `unverified`, `needs-decision`, and `blocked` packages never count as clean or get merged. Packages depending on them are `blocked` too. A `decision` on a medium or low bug never stops a package: the package finishes on the default, and the lead adds the question to `STEER.md` as `pending` and asks the user. If the answer differs from the default, steering reruns that package.
@@ -226,7 +255,7 @@ git switch -q factory/<package> 2>/dev/null || git switch -qc factory/<package> 
 
 **After each wave:** one Opus merger works in lane 0. It merges each `clean` package branch into `$FEATURE` one at a time, resolves conflicts against the spec, and runs the build and tests after each merge. New packages branch from the merged `$FEATURE`.
 
-**After the last wave:** Opus testers at `high` run acceptance in lane 0 in parallel, read-only, against `SPEC.md` and `BRIEF.md`. One Sonnet fixer at `medium` at a time, since it edits the integrated branch, commits fixes to `$FEATURE` in lane 0, under the same exit rule, and testers retest after each round.
+**After the last wave:** Opus testers at `high` run acceptance in lane 0 in parallel, read-only, against `SPEC.md` and `BRIEF.md`. One of them, labeled `accept tests`, checks the whole test diff against `TESTS.md` and the Tests rule in section 3: every planned test exists and has its comment, and no test the rule says not to write got in. It runs the full suite once. One Sonnet fixer at `medium` at a time, since it edits the integrated branch, commits fixes to `$FEATURE` in lane 0, under the same exit rule, and testers retest after each round.
 
 Integration and acceptance never run as one long agent. Split the checks into packages of about 20 minutes, run them in parallel across idle lanes, and run anything longer, such as load tests, as a background command that a fresh tester reads back.
 
@@ -239,7 +268,7 @@ The factory's deliverable is a PR a developer can review. A developer merges it;
 3. Run `git push -u origin $FEATURE` from lane 0 and open a PR into the Git Flow base with the repo's tool (`gh pr create`, `glab mr create`).
 4. Mark it ready for review only when step 1 passed and every package is `clean`. Otherwise open it as a draft.
 
-The PR description must stand alone, because `.factory/` isn't committed. Include what changed and why, key decisions from the spec, the end of the build and test output, open medium and low bugs, anything `blocked` or `unverified`, and secrets or env vars to provision.
+The PR description must stand alone, because `.factory/` isn't committed. Include what changed and why, key decisions from the spec, the critical rules the new tests protect and where each test lives, what was deliberately left untested, the end of the build and test output, open medium and low bugs, anything `blocked` or `unverified`, and secrets or env vars to provision.
 
 If there's no remote, or the push or PR fails, keep the branch and put the reason in the report.
 
