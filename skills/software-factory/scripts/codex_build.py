@@ -331,6 +331,16 @@ class Driver:
         return (", ".join(parts) + ". Use local or sandbox services only and never print env values. "
                 f"If `{secrets}` exists, load it with `set -a; . {secrets}; set +a` inside a script.\n")
 
+    def tests_text(self, p):
+        skill = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md")
+        ids = p.get("tests") or []
+        plan = os.path.join(self.factory, "TESTS.md")
+        where = (f"This package's planned tests are entries {', '.join(map(str, ids))} in `{plan}`; read them in full. "
+                 if ids and os.path.exists(plan) else "This package has no planned tests. ")
+        return (where + f"The test rule is the \"Tests\" subsection of section 3 in `{skill}`: test only critical business, user, "
+                "architecture, and transport rules, never mocks, copied constants, echoed stubs, existence checks, or greps, and put "
+                "a Protects / Why / Breaks if comment above every test.\n")
+
     def build_prompt(self, p, lane, cycle, last):
         branch = f"factory/{p['id']}"
         start = (f"The driver has already checked out `{branch}` in this lane; confirm with `git branch --show-current`. "
@@ -344,7 +354,11 @@ class Driver:
             + f"You are the implementer for one package of a software factory run, cycle {cycle} of at most {self.opts.max_cycles}.\n"
             f"Spec: `{self.factory}/SPEC.md`. Feature branch: `{self.feature}`. Package branch: `{branch}`.\n"
             + self.env_text(lane) + "\n" + self.package_text(p) + "\n" + start + fix
-            + "\nWrite tests for your package; commit only your files on the package branch. Finish within 20 minutes. "
+            + "\n" + self.tests_text(p)
+            + "Write exactly the planned tests, each with its comment, plus one regression test for each critical or high bug the last "
+            "report proved; add no others unless their `Breaks if` names a critical bug, and list those. While you work, run only your "
+            "package's tests and the typecheck; the merger runs the full suite. Commit only your files on the package branch. "
+            "Finish within 20 minutes. "
             f"Never wait more than 10 minutes on one command: run it in the background with its output in `{self.factory}/tmp/`, "
             "commit what you have, and say what's still running. Commit after each working step, since an outage loses anything "
             "uncommitted. Your final message: what you built, the commits, and the done-check result, in under 150 words.\n\n"
@@ -357,8 +371,13 @@ class Driver:
             self.lane_head(lane)
             + f"You are the tester for one package of a software factory run. Spec and acceptance criteria: `{self.factory}/SPEC.md`.\n"
             + self.env_text(lane) + "\n" + self.package_text(p) + prev
-            + "\nRestart the app on the latest commit, run the tests and drive the feature, reproduce each bug twice, cite evidence, "
-            "do not edit code. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. "
+            + "\n" + self.tests_text(p)
+            + "Restart the app on the latest commit, run the package's tests and drive the feature, reproduce each bug twice, cite "
+            "evidence, do not edit code except for this check: for each test the package added, break the code it protects the way "
+            "its `Breaks if` line says, run that test, confirm it fails, then restore the file from HEAD with a script that runs "
+            "`git show HEAD:<path> > <path>` (`.git` is read-only in your sandbox, so don't use `git checkout`) and confirm "
+            "`git diff --quiet` succeeds. A test that still passes, a planned test that's missing, or a test the rule says not to "
+            "write is a high bug, and the fix for the last one is to delete it. Report every command you ran. If the app won't start or tests can't run, report that as a critical bug. "
             "Report within 5 minutes of the done-check passing, and drive the UI at most twice. If a blocking bug from the last "
             "report is still there, or fixing it needs an `AGENTS.md` or `CLAUDE.md` rule changed, a safety test removed, or work "
             "outside the package, set `decision` on that bug to a question for the user with a safe default. If the sandbox or the "
@@ -376,7 +395,7 @@ class Driver:
             + f"You are the merger for wave {wave_no} of a software factory run. Spec: `{self.factory}/SPEC.md`.\n"
             f"This lane has `{self.feature}` checked out. Merge each of these clean package branches into it, one at a time, "
             "and nothing else:\n" + branches + "\n"
-            "Resolve conflicts against the spec, and run the build and tests after each merge. If a merge can't be made to "
+            "Resolve conflicts against the spec, and run the build and the full test suite after each merge. If a merge can't be made to "
             "pass, abort it, leave that branch unmerged, and continue with the next one. Commit every merge. "
             "Your final message: which branches merged, conflicts and how you resolved them, and the end of the build and test "
             "output, in under 200 words.\n\n" + self.common_tail()
