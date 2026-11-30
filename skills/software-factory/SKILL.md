@@ -308,7 +308,7 @@ It reads agents from the sessions in `run.json` and from any session holding the
 
 The ledger shows the size, the minutes from invocation to first product commit, and the estimated cost at API list prices by phase, package, and agent. Use it to judge whether Sonnet workers or Fable specs pay off on a repo. Targets are 15 on S and 30 on M. Both size limits and targets are starting guesses, so adjust them when a repo's ledgers show they're off.
 
-If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and share the link. It's private until the user shares it. Otherwise, give the file's path.
+If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and share the link. It's private until the user shares it. Publishing starts a watch on it. The ledger is a finished report that nobody edits, so stop the watch right away with `ArtifactComments` `action: "watch"`, `on: false` and the ledger's `url`. Otherwise, give the file's path.
 
 **Report:** the PR link, the ledger link, the running app's URL and the branch the checkout is on (or why the handover was skipped), what was built, verification evidence, open medium and low bugs, anything `blocked`, `unverified`, or `needs-decision`, and secrets still needed. Then set `phase` to `complete` in `run.json`. A run is complete when the PR is open, or the branch is kept with a stated reason, and cleanup, the handover, and the ledger are done.
 
