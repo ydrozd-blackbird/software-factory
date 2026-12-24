@@ -71,7 +71,8 @@ The lead first sizes the work from what the brief touches in the code, not from 
 
 | Size | Typical work | What runs |
 |---|---|---|
-| S | Up to 5 existing files, no schema change, no live-data checks | No brief file or spec: one Opus agent builds it, then a Sonnet tester and an Opus critic check it |
+| XS | Up to 2 existing files and no critical rule: copy, styling, docs, a value nothing depends on | One Sonnet agent makes the change and runs the repo's checks, then an Opus tester checks it. No critic |
+| S | Up to 5 existing files, no schema change, no live-data checks | No brief file or spec: one agent builds it, then a tester and an Opus critic check it. With the 5.6 models that's a Sonnet builder and an Opus tester; otherwise an Opus builder and a Sonnet tester |
 | M | Up to 15 existing files | 2-3 researchers, a spec of at most 1,500 words with one critic, 1-2 lanes, one acceptance tester |
 | L | More than that, a new subsystem, or greenfield | The full factory below |
 
@@ -109,7 +110,7 @@ Each test is named after the rule it protects, with at most one short comment li
 - **A pull request** whose description stands alone: what changed, how it was tested, and any open bugs. It's a draft if anything couldn't be verified.
 - **The app running on the feature branch.** Your checkout is switched to the feature branch and the app is started with the repo's own dev command, on its usual port, so you can try the change right away. The factory never picks the port or edits your env files. It skips this, and tells you why, if your checkout has uncommitted changes, the database isn't local and needs a migration, or the port is already taken. The report gives the URL, the log file, and how to stop it.
 - **A tidy `.factory/` folder**, kept out of git, with the brief, spec, results, and status. The factory deletes its worktrees, scratch files, and secrets file when it finishes.
-- **An agent ledger**, published as a private Claude artifact where that's available and saved to `.factory/LEDGER.html` either way. It opens with a TL;DR you can share: a plain-language summary of the work, its size against the S/M/L scale, the files, lines, and commits it changed, the areas of the code touched, and the PR link. Below that it shows every agent's model, timing, tokens, tool calls, and estimated cost at API list prices from Claude Code's own records, along with the size, the minutes to first commit, cost by phase, and each package's outcome and cost. It never includes prompts or agent output.
+- **An agent ledger**, published as a private Claude artifact where that's available and saved to `.factory/LEDGER.html` either way. It opens with a TL;DR you can share: a plain-language summary of the work, its size against the XS/S/M/L scale, the files, lines, and commits it changed, the areas of the code touched, and the PR link. Below that it shows every agent's model, timing, tokens, tool calls, and estimated cost at API list prices from Claude Code's own records, along with the size, the minutes to first commit, cost by phase, and each package's outcome and cost. It never includes prompts or agent output.
 
 ## Before you run it
 

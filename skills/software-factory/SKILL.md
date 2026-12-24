@@ -68,7 +68,8 @@ Speed is the goal, so run the smallest factory that fits. Before dispatching any
 
 | Size | When | Research and spec | Build and test | Acceptance |
 |---|---|---|---|---|
-| **S** | Up to 5 existing files, no schema change, no live-data checks | None: no `BRIEF.md`, research, or `SPEC.md` | 1 Opus builder in lane 0, 1 Sonnet tester, 1 Opus critic, max 3 cycles | The tester and critic |
+| **XS** | Up to 2 existing files, and the change touches no critical rule (section 3), schema, or live-data check: copy, styling, docs, or a value no rule depends on | None | 1 Sonnet builder in lane 0, 1 Opus tester, no critic, max 2 cycles | The tester |
+| **S** | Up to 5 existing files, no schema change, no live-data checks | None: no `BRIEF.md`, research, or `SPEC.md` | 1 builder in lane 0, 1 tester, 1 Opus critic, max 3 cycles (models below) | The tester and critic |
 | **M** | Up to 15 existing files; schema changes and live-data checks are fine | One researcher per angle with open questions, up to 3; an Opus architect; 1 Opus critic. `SPEC.md` is 1,500 words at most | 1-2 lanes plus lane 0, worker and Sonnet tester pairs, `MAX = 3` | 1 Opus tester |
 | **L** | More than 15 existing files, a new subsystem, or greenfield | Researchers for open questions, and the full spec from a Fable architect and Fable critics | Full loop | 2-5 Opus testers |
 
@@ -76,18 +77,28 @@ Speed is the goal, so run the smallest factory that fits. Before dispatching any
 
 The table is a starting point, not a checklist. If the work is clearly simpler than its row suggests, choose the smaller size and say why.
 
-Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` (such as `M: 9 existing files and one migration`), and state both in your first reply. The user can override the size with one word, but don't wait for an answer.
+Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` (such as `M: 9 existing files and one migration`, or `XS: one label renamed`), and state both in your first reply. The user can override the size with one word, but don't wait for an answer.
 
 **On M and L,** save the user's original request to `.factory/BRIEF.md` word for word, without summarizing or tidying it. Append their later messages about scope or requirements. Never commit it.
 
-**Only size up.** Any agent that finds a migration on S, a new subsystem, or more files than the size allows must report it. Append the new size to `SIZE.md`, save `BRIEF.md` if it doesn't exist yet, keep the work done so far, and run the phases that were skipped. Size down only if the user says to.
+**Only size up.** Any agent that finds a critical rule, a test to write, or a third file on XS, a migration on S, a new subsystem, or more files than the size allows must report it. Append the new size to `SIZE.md`, save `BRIEF.md` if it doesn't exist yet, keep the work done so far, and run the phases that were skipped. Size down only if the user says to.
+
+**Models on XS and S:** when the 5.6 generation is available, meaning `sonnet` and `opus` resolve to Claude Sonnet 5.6 and Claude Opus 5.6 (the Anthropic API with a current Claude Code; your environment's model list shows them), S runs a Sonnet builder, an Opus tester, and an Opus critic. Otherwise S keeps an Opus builder, a Sonnet tester, and an Opus critic. XS always runs a Sonnet builder and an Opus tester.
+
+**Running XS:**
+
+1. Create lane 0 with `lane.sh` (section 4), with its own database if the app uses one.
+2. One Sonnet agent at `medium`, labeled `xs build`, gets the user's request word for word. It makes the change, runs the repo's own checks (typecheck, lint, the tests near the change), and commits to `$FEATURE`. It writes no tests. If the change turns out to touch a critical rule, need a test, or edit a third file, it stops and reports it, and the run sizes up to S.
+3. One Opus tester at `medium`, labeled `xs test`, read-only, gets the request word for word and returns the `BUGS` schema (section 5). It runs the repo's checks, confirms the change does exactly what was asked and nothing else, and drives the app when the change shows in it. A change that touches a critical rule is a high bug with a `decision` to size up.
+4. If there are blocking bugs, the same Sonnet agent, continued with `SendMessage` where available or restarted with the report, fixes them, then the tester runs again. Stop after 2 cycles and open a draft PR if anything is still blocking. A size-up goes to S with the work kept.
+5. Log medium and low bugs to `.factory/BUGS.md`, then continue at section 7.
 
 **Running S:**
 
 1. Create lane 0 with `lane.sh` (section 4), with its own database if the app uses one. There's no Environment researcher on S, so the builder checks for other shared services and follows the env safety rules.
-2. One Opus agent at `medium`, labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change, writes tests only for the critical rules it touches (see Tests, in section 3), and commits to `$FEATURE`.
-3. In parallel and read-only, one Sonnet tester at `medium`, labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims. It also checks the tests against the Tests rule in section 3: a critical rule with no test, or a test the rule says not to write, is a high bug.
-4. If there are blocking bugs, the same Opus agent, continued with `SendMessage` where available or restarted with the report, fixes them on `$FEATURE`, then both reviewers run again. Stop after 3 cycles and open a draft PR if anything is still blocking.
+2. One builder at `medium` (Sonnet with the 5.6 generation, otherwise Opus), labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change, writes tests only for the critical rules it touches (see Tests, in section 3), and commits to `$FEATURE`.
+3. In parallel and read-only, one tester at `medium` (Opus with the 5.6 generation, otherwise Sonnet), labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims. It also checks the tests against the Tests rule in section 3: a critical rule with no test, or a test the rule says not to write, is a high bug.
+4. If there are blocking bugs, the same builder, continued with `SendMessage` where available or restarted with the report, fixes them on `$FEATURE`, then both reviewers run again. Stop after 3 cycles and open a draft PR if anything is still blocking.
 5. Log medium and low bugs to `.factory/BUGS.md`, then continue at section 7.
 
 ## 3. Research (parallel)
@@ -306,7 +317,7 @@ python3 <skill base directory>/scripts/ledger.py --factory .factory --title "<na
 
 It reads agents from the sessions in `run.json` and from any session holding the run's workflows, so run it from the lead session; it falls back to the newest session in the folder only with a warning.
 
-The ledger shows the size, the minutes from invocation to first product commit, and the estimated cost at API list prices by phase, package, and agent. Use it to judge whether Sonnet workers or Fable specs pay off on a repo. Targets are 15 on S and 30 on M. Both size limits and targets are starting guesses, so adjust them when a repo's ledgers show they're off.
+The ledger shows the size, the minutes from invocation to first product commit, and the estimated cost at API list prices by phase, package, and agent. Use it to judge whether Sonnet workers or Fable specs pay off on a repo. Targets are 10 on XS, 15 on S and 30 on M. Both size limits and targets are starting guesses, so adjust them when a repo's ledgers show they're off.
 
 If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and share the link. It's private until the user shares it. Publishing starts a watch on it. The ledger is a finished report that nobody edits, so stop the watch right away with `ArtifactComments` `action: "watch"`, `on: false` and the ledger's `url`. Otherwise, give the file's path.
 
