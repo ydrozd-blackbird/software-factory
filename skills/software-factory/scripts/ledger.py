@@ -20,7 +20,7 @@ PRICES = {
 }
 LONG_PROMPT = 100_000
 IDLE_MINUTES = 10
-FIRST_COMMIT_TARGETS = {"S": 15, "M": 30}
+FIRST_COMMIT_TARGETS = {"XS": 5, "S": 15, "M": 30}
 
 
 def parse_time(value):
@@ -166,7 +166,7 @@ def read_size_lines(path):
     """(size, reason) pairs from SIZE.md lines like 'M: 9 files, one migration'."""
     if not path or not os.path.exists(path):
         return []
-    return re.findall(r"^([SML]):[ \t]*(.*)$", open(path, errors="ignore").read(), re.M)
+    return re.findall(r"^(XS|[SML]):[ \t]*(.*)$", open(path, errors="ignore").read(), re.M)
 
 
 def read_summary(path):
@@ -317,6 +317,7 @@ def timeline(rows):
 
 
 SIZE_NAMES = {
+    "XS": ("Extra small", "up to 2 existing files and no critical rule"),
     "S": ("Small", "up to 5 existing files, no schema change, no live-data checks"),
     "M": ("Medium", "up to 15 existing files"),
     "L": ("Large", "more than 15 existing files, a new subsystem, or greenfield"),
