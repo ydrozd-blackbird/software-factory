@@ -64,7 +64,7 @@ With no remote, use the local branch as `$BASE`.
 
 ## 2. Size the work
 
-Speed is the goal, so run the smallest factory that fits. Before dispatching any agent, spend at most 3 minutes: run `git grep -l <term> $BASE` for the components the request names, and note any new schema, route, UI, or subsystem. A subsystem means a new service, an external integration, or a cross-cutting area such as auth, billing, or sync; a new page, form, model, or report inside the existing app isn't one. Read any files, examples, or data the user attached, because they count as spec. Ignore how long the request is. Count only existing files the change edits, not new ones. Live-data checks means testing against real third-party or production systems; using the user's sample files as test fixtures isn't one.
+Speed is the goal, so run the smallest factory that fits. Before dispatching any agent, spend at most 3 minutes, or 1 minute when the request names its target and looks like XS: run `git grep -l <term> $BASE` for the components the request names, and note any new schema, route, UI, or subsystem. A subsystem means a new service, an external integration, or a cross-cutting area such as auth, billing, or sync; a new page, form, model, or report inside the existing app isn't one. Read any files, examples, or data the user attached, because they count as spec. Ignore how long the request is. Count only existing files the change edits, not new ones. Live-data checks means testing against real third-party or production systems; using the user's sample files as test fixtures isn't one.
 
 | Size | When | Research and spec | Build and test | Acceptance |
 |---|---|---|---|---|
@@ -87,7 +87,7 @@ Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` 
 
 **Running XS:**
 
-1. Create lane 0 with `lane.sh` (section 4), with its own database if the app uses one.
+1. Create lane 0 with `lane.sh` (section 4). Pass `DB_URL=none` unless the change has to be checked against the app's data. The lane then has no `DATABASE_URL`, so nothing in it can write to the user's database, and the builder and tester run only checks that need none.
 2. One Sonnet agent at `medium`, labeled `xs build`, gets the user's request word for word. It makes the change, runs the repo's own checks (typecheck, lint, the tests near the change), and commits to `$FEATURE`. It writes no tests. If the change turns out to touch a critical rule, need a test, or edit a third file, it stops and reports it, and the run sizes up to S.
 3. One Opus tester at `medium`, labeled `xs test`, read-only, gets the request word for word and returns the `BUGS` schema (section 5). It runs the repo's checks, confirms the change does exactly what was asked and nothing else, and drives the app when the change shows in it. A change that touches a critical rule is a high bug with a `decision` to size up.
 4. If there are blocking bugs, the same Sonnet agent, continued with `SendMessage` where available or restarted with the report, fixes them, then the tester runs again. Stop after 2 cycles and open a draft PR if anything is still blocking. A size-up goes to S with the work kept.
@@ -171,11 +171,11 @@ Lane 0 is the integration lane, on `$FEATURE`, so the user's checkout stays unto
 
 ```bash
 # FEATURE=feature/x BASE=origin/develop DB_URL='postgresql://u:p@localhost:5432/lane%N' bash lane.sh <n>
-# Run from the repo root; safe to re-run. %N becomes the lane number. Omit DB_URL if there's no database.
+# Run from the repo root; safe to re-run. %N becomes the lane number. Omit DB_URL if there's no database; DB_URL=none gives the lane no DATABASE_URL at all.
 set -euo pipefail
 : "${FEATURE:?set FEATURE}" "${BASE:?set BASE}"
 N=$1; R="$(pwd -P)"; W="$(dirname "$R")/$(basename "$R")-lanes/lane$N"; PORT=$((3200 + N*10))
-DB="${DB_URL:-}"; DB="${DB//%N/$N}"
+DB="${DB_URL:-}"; DB="${DB//%N/$N}"; NODB=; [ "$DB" = none ] && { NODB=1; DB=; }
 mkdir -p .factory "$(dirname "$W")"
 grep -qs "^lane$N	" .factory/manifest || printf 'lane%s\t%s\t%s\t%s\n' "$N" "$W" "$PORT" "${DB:+lane$N}" >> .factory/manifest
 if [ ! -d "$W" ]; then
@@ -188,7 +188,7 @@ if [ -d node_modules ] && [ ! -d "$W/node_modules" ]; then
 fi
 for f in .env .env.local; do
   if [ -f "$f" ]; then
-    if [ -z "$DB" ] && grep -qE '^(export )?DATABASE_URL=' "$f"; then echo "$f sets DATABASE_URL: pass DB_URL so lanes don't share it" >&2; exit 1; fi
+    if [ -z "$DB" ] && [ -z "$NODB" ] && grep -qE '^(export )?DATABASE_URL=' "$f"; then echo "$f sets DATABASE_URL: pass DB_URL so lanes don't share it" >&2; exit 1; fi
     { grep -vE '^(export )?(PORT|DATABASE_URL)=' "$f" || true; echo "PORT=$PORT"; [ -z "$DB" ] || echo "DATABASE_URL=$DB"; } > "$W/$f"
   fi
 done
@@ -317,7 +317,7 @@ python3 <skill base directory>/scripts/ledger.py --factory .factory --title "<na
 
 It reads agents from the sessions in `run.json` and from any session holding the run's workflows, so run it from the lead session; it falls back to the newest session in the folder only with a warning.
 
-The ledger shows the size, the minutes from invocation to first product commit, and the estimated cost at API list prices by phase, package, and agent. Use it to judge whether Sonnet workers or Fable specs pay off on a repo. Targets are 10 on XS, 15 on S and 30 on M. Both size limits and targets are starting guesses, so adjust them when a repo's ledgers show they're off.
+The ledger shows the size, the minutes from invocation to first product commit, and the estimated cost at API list prices by phase, package, and agent. Use it to judge whether Sonnet workers or Fable specs pay off on a repo. Targets are 5 on XS, 15 on S and 30 on M. Both size limits and targets are starting guesses, so adjust them when a repo's ledgers show they're off.
 
 If the `Artifact` tool is available, publish `.factory/LEDGER.html` as it is and share the link. It's private until the user shares it. Publishing starts a watch on it. The ledger is a finished report that nobody edits, so stop the watch right away with `ArtifactComments` `action: "watch"`, `on: false` and the ledger's `url`. Otherwise, give the file's path.
 

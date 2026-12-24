@@ -20,7 +20,7 @@ PRICES = {
 }
 LONG_PROMPT = 100_000
 IDLE_MINUTES = 10
-FIRST_COMMIT_TARGETS = {"XS": 10, "S": 15, "M": 30}
+FIRST_COMMIT_TARGETS = {"XS": 5, "S": 15, "M": 30}
 
 
 def parse_time(value):
