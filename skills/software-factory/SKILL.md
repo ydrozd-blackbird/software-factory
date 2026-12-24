@@ -83,7 +83,7 @@ Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` 
 
 **Only size up.** Any agent that finds a critical rule, a test to write, or a third file on XS, a migration on S, a new subsystem, or more files than the size allows must report it. Append the new size to `SIZE.md`, save `BRIEF.md` if it doesn't exist yet, keep the work done so far, and run the phases that were skipped. Size down only if the user says to.
 
-**Models on XS and S:** when the 5.6 generation is available, meaning `sonnet` and `opus` resolve to Claude Sonnet 5.6 and Claude Opus 5.6 (the Anthropic API with a current Claude Code; your environment's model list shows them), S runs a Sonnet builder, an Opus tester, and an Opus critic. Otherwise S keeps an Opus builder, a Sonnet tester, and an Opus critic. XS always runs a Sonnet builder and an Opus tester.
+**Models on XS and S:** when `sonnet` and `opus` resolve to Claude Sonnet and Opus 5.6 or newer (any later version, such as 6, counts; on the Anthropic API with a current Claude Code they do, and your environment's model list shows which versions you have), S runs a Sonnet builder, an Opus tester, and an Opus critic. On older models, S keeps an Opus builder, a Sonnet tester, and an Opus critic. XS always runs a Sonnet builder and an Opus tester.
 
 **Running XS:**
 
@@ -96,8 +96,8 @@ Write the size and one shareable reason to `.factory/SIZE.md`, as `S: <reason>` 
 **Running S:**
 
 1. Create lane 0 with `lane.sh` (section 4), with its own database if the app uses one. There's no Environment researcher on S, so the builder checks for other shared services and follows the env safety rules.
-2. One builder at `medium` (Sonnet with the 5.6 generation, otherwise Opus), labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change, writes tests only for the critical rules it touches (see Tests, in section 3), and commits to `$FEATURE`.
-3. In parallel and read-only, one tester at `medium` (Opus with the 5.6 generation, otherwise Sonnet), labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims. It also checks the tests against the Tests rule in section 3: a critical rule with no test, or a test the rule says not to write, is a high bug.
+2. One builder at `medium` (Sonnet on 5.6 or newer, otherwise Opus), labeled `solo build`, gets the user's request word for word in its prompt. It reads the code the request names, builds the change, writes tests only for the critical rules it touches (see Tests, in section 3), and commits to `$FEATURE`.
+3. In parallel and read-only, one tester at `medium` (Opus on 5.6 or newer, otherwise Sonnet), labeled `solo test`, and one Opus critic at `high`, labeled `solo critic`, each return the `BUGS` schema (section 5). Both get the request word for word. The critic reviews the diff against it, looking for unsafe behavior and unproven claims. It also checks the tests against the Tests rule in section 3: a critical rule with no test, or a test the rule says not to write, is a high bug.
 4. If there are blocking bugs, the same builder, continued with `SendMessage` where available or restarted with the report, fixes them on `$FEATURE`, then both reviewers run again. Stop after 3 cycles and open a draft PR if anything is still blocking.
 5. Log medium and low bugs to `.factory/BUGS.md`, then continue at section 7.
 

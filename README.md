@@ -72,7 +72,7 @@ The lead first sizes the work from what the brief touches in the code, not from 
 | Size | Typical work | What runs |
 |---|---|---|
 | XS | Up to 2 existing files and no critical rule: copy, styling, docs, a value nothing depends on | One Sonnet agent makes the change and runs the repo's checks, then an Opus tester checks it. No critic |
-| S | Up to 5 existing files, no schema change, no live-data checks | No brief file or spec: one agent builds it, then a tester and an Opus critic check it. With the 5.6 models that's a Sonnet builder and an Opus tester; otherwise an Opus builder and a Sonnet tester |
+| S | Up to 5 existing files, no schema change, no live-data checks | No brief file or spec: one agent builds it, then a tester and an Opus critic check it. On models 5.6 or newer that's a Sonnet builder and an Opus tester; on older ones, an Opus builder and a Sonnet tester |
 | M | Up to 15 existing files | 2-3 researchers, a spec of at most 1,500 words with one critic, 1-2 lanes, one acceptance tester |
 | L | More than that, a new subsystem, or greenfield | The full factory below |
 
